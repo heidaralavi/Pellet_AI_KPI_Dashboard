@@ -170,3 +170,67 @@ def test_component_count_tool_is_registered() -> None:
 
     assert tool is not None
     assert tool.name == "count_work_orders_by_component"
+
+
+def test_area_work_order_summary_filters_type_and_counts_statuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = tmp_path / "assets.xlsx"
+    locations = tmp_path / "locations.xlsx"
+    orders = tmp_path / "orders.xlsx"
+    calendar = tmp_path / "calendar.xlsx"
+    statuses = tmp_path / "statuses.xlsx"
+    types = tmp_path / "types.xlsx"
+
+    _table_workbook(assets, ["کد دستگاه", "محل استقرار"], [["asset-1", "loc-balling"]])
+    _table_workbook(locations, ["محل استقرار", "LocationName"], [["loc-balling", "Balling"], ["loc-empty", "Balling"]])
+    _table_workbook(
+        orders,
+        ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "تاریخ گزارش", "WorkOrderStatusID", "WorkOrderTypeID"],
+        [
+            ["wo1", "100", "asset-1", "1405/01/02", "done", "corrective"],
+            ["wo2", "101", "asset-1", "1405/01/03", "cancelled", "corrective"],
+            ["wo3", "102", "asset-1", "1405/02/31", "done", "corrective"],
+            ["wo4", "103", "asset-1", "1405/02/05", "cancelled", "emergency"],
+            ["wo5", "104", "asset-1", "1405/03/01", "done", "emergency"],
+        ],
+    )
+    calendar_rows = [
+        [f"1405/{month:02d}/{day:02d}", f"2026-{month:02d}-{day:02d}"]
+        for month in (1, 2)
+        for day in range(1, 32)
+    ]
+    calendar_rows.append(["1405/03/01", "2026-05-22"])
+    _table_workbook(calendar, ["JalaliDate", "GregorianDate"], calendar_rows)
+    _table_workbook(statuses, ["WorkOrderStatusID", "WorkOrderStatusName"], [["done", "اتمام یافته"], ["cancelled", "لغو شده"]])
+    _table_workbook(types, ["WorkOrderTypeID", "WorkOrderTypeName"], [["corrective", "اصلاحی"], ["emergency", "اضطراری"]])
+
+    monkeypatch.setattr(server, "ASSETS_FILE", assets)
+    monkeypatch.setattr(server, "LOCATIONS_FILE", locations)
+    monkeypatch.setattr(server, "WORK_ORDERS_FILE", orders)
+    monkeypatch.setattr(server, "CALENDAR_FILE", calendar)
+    monkeypatch.setattr(server, "WORK_ORDER_STATUSES_FILE", statuses)
+    monkeypatch.setattr(server, "WORK_ORDER_TYPES_FILE", types)
+
+    corrective = server.summarize_area_work_orders("Balling", 1405, "01", "02", "اصلاحی")
+    assert corrective["work_order_count"] == 3
+    assert corrective["work_order_types"] == [
+        {
+            "work_order_type": "اصلاحی",
+            "count": 3,
+            "statuses": [{"status": "اتمام یافته", "count": 2}, {"status": "لغو شده", "count": 1}],
+        }
+    ]
+    emergency = server.summarize_area_work_orders("Balling", 1405, "01", "02", "اضطراری")
+    assert emergency["work_order_count"] == 1
+    assert emergency["work_order_types"][0]["statuses"] == [{"status": "لغو شده", "count": 1}]
+    assert len(corrective["matched_locations"]) == 2
+
+
+def test_area_work_order_summary_is_registered() -> None:
+    import asyncio
+
+    tool = asyncio.run(server.mcp.get_tool("summarize_area_work_orders"))
+
+    assert tool is not None
+    assert tool.name == "summarize_area_work_orders"

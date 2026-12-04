@@ -23,6 +23,9 @@ CALENDAR_FILE = Path(os.environ.get("PELLETPULSE_CALENDAR_FILE", DATA_DIR / "AI_
 WORK_ORDER_STATUSES_FILE = Path(
     os.environ.get("PELLETPULSE_WORK_ORDER_STATUSES_FILE", DATA_DIR / "AI_04_WorkOrderStatuses.xlsx")
 ).resolve()
+WORK_ORDER_TYPES_FILE = Path(
+    os.environ.get("PELLETPULSE_WORK_ORDER_TYPES_FILE", DATA_DIR / "AI_03_WorkOrderTypes.xlsx")
+).resolve()
 
 mcp = FastMCP("PelletPulse")
 
@@ -88,6 +91,26 @@ def _month_number(value: str, name: str) -> int:
     return int(digits)
 
 
+def _load_jalali_date_range(calendar: pd.DataFrame, year: int, start_month: str, end_month: str) -> tuple[set[str], str, str]:
+    first_month = _month_number(start_month, "start_month")
+    last_month = _month_number(end_month, "end_month")
+    if first_month > last_month:
+        raise ValueError("start_month must be less than or equal to end_month")
+
+    jalali_dates = calendar["JalaliDate"].map(_jalali_date)
+    parsed_dates = jalali_dates.str.extract(r"^(\d{4})/(\d{2})/(\d{2})$")
+    month_numbers = pd.to_numeric(parsed_dates[1], errors="coerce")
+    in_range = parsed_dates[0].eq(str(year)) & month_numbers.between(first_month, last_month)
+    selected_dates = set(jalali_dates[in_range])
+    if not selected_dates:
+        raise ValueError(f"Calendar has no dates for Jalali range {year}/{first_month:02d} through {year}/{last_month:02d}")
+    available_months = set(month_numbers[in_range].dropna().astype(int).tolist())
+    missing = sorted(set(range(first_month, last_month + 1)) - available_months)
+    if missing:
+        raise ValueError(f"Calendar is missing Jalali months: {', '.join(f'{year}/{month:02d}' for month in missing)}")
+    return selected_dates, min(selected_dates), max(selected_dates)
+
+
 def _work_order_component_counts(
     equipment: str,
     jalali_year: int,
@@ -100,6 +123,13 @@ def _work_order_component_counts(
         raise ValueError("equipment must be a non-empty tag or serial number")
     if not isinstance(jalali_year, int) or isinstance(jalali_year, bool) or not 1 <= jalali_year <= 9999:
         raise ValueError("jalali_year must be an integer from 1 to 9999")
+
+    if not str(equipment).strip():
+        raise ValueError("equipment must be a non-empty tag or serial number")
+    if not isinstance(jalali_year, int) or isinstance(jalali_year, bool) or not 1 <= jalali_year <= 9999:
+        raise ValueError("jalali_year must be an integer from 1 to 9999")
+    if not isinstance(include_zero_count_components, bool):
+        raise ValueError("include_zero_count_components must be a boolean")
 
     first_month = _month_number(start_month, "start_month")
     last_month = _month_number(end_month, "end_month")
@@ -151,26 +181,9 @@ def _work_order_component_counts(
     if any(parent_by_code.get(code, "") in missing_parent_codes for code in family_codes):
         raise ValueError("Equipment family has an unresolved parent asset reference")
 
-    year = str(jalali_year)
-    # Resolve the inclusive Jalali month range through the project's calendar table.
-    calendar_dates = calendar["JalaliDate"].map(_jalali_date)
-    parsed_dates = calendar_dates.str.extract(r"^(\d{4})/(\d{2})/(\d{2})$")
-    year_month_mask = parsed_dates[0].eq(year)
-    month_numbers = pd.to_numeric(parsed_dates[1], errors="coerce")
-    valid_calendar_dates = year_month_mask & month_numbers.between(first_month, last_month)
-    range_calendar = calendar.loc[valid_calendar_dates].copy()
-    if range_calendar.empty:
-        raise ValueError(f"Calendar has no dates for Jalali range {year}/{first_month:02d} through {year}/{last_month:02d}")
-
-    # Validate that every month in the requested interval has calendar coverage.
-    available_months = set(month_numbers.loc[valid_calendar_dates].dropna().astype(int).tolist())
-    missing_months = sorted(set(range(first_month, last_month + 1)) - available_months)
-    if missing_months:
-        raise ValueError(f"Calendar is missing Jalali months: {', '.join(f'{year}/{month:02d}' for month in missing_months)}")
-
-    range_jalali_dates = set(range_calendar["JalaliDate"].map(_jalali_date))
-    range_start = min(range_jalali_dates)
-    range_end = max(range_jalali_dates)
+    range_jalali_dates, range_start, range_end = _load_jalali_date_range(
+        calendar, jalali_year, start_month, end_month
+    )
     order_dates = orders["تاریخ گزارش"].map(_jalali_date)
     date_mask = order_dates.isin(range_jalali_dates)
     family_mask = orders["کد دستگاه"].map(_clean).isin(family_codes)
@@ -266,6 +279,149 @@ def _status_counts(orders: pd.DataFrame, names: dict[str, str]) -> list[dict[str
         name = names.get(status_id, "نامشخص") if status_id else "خالی"
         counts[name] = counts.get(name, 0) + 1
     return [{"status": status, "count": count} for status, count in sorted(counts.items())]
+
+
+def _resolve_area_codes(area_name: str, locations: pd.DataFrame, assets: pd.DataFrame) -> tuple[list[dict[str, str]], set[str]]:
+    _require_columns(locations, {"محل استقرار", "LocationName"}, LOCATIONS_FILE)
+    _require_columns(assets, {"کد دستگاه", "محل استقرار"}, ASSETS_FILE)
+    normalized_area = area_name.strip().casefold()
+    if not normalized_area:
+        raise ValueError("area_name must be non-empty")
+
+    area_rows = locations[locations["LocationName"].map(_clean).str.casefold().eq(normalized_area)]
+    if area_rows.empty:
+        raise ValueError(f"Factory area not found: {area_name}")
+
+    matches: list[dict[str, str]] = []
+    asset_codes: set[str] = set()
+    for _, row in area_rows.iterrows():
+        location_id = _clean(row["محل استقرار"])
+        area_assets = assets[assets["محل استقرار"].map(_clean).eq(location_id)]
+        codes = {_clean(code) for code in area_assets["کد دستگاه"] if _clean(code)}
+        asset_codes.update(codes)
+        matches.append({"location_id": location_id, "area_name": _clean(row["LocationName"]), "asset_count": str(len(codes))})
+    return matches, asset_codes
+
+
+def _work_order_area_type_summary(
+    area_name: str,
+    jalali_year: int,
+    start_month: str,
+    end_month: str,
+    work_order_type: str | None = None,
+) -> dict[str, object]:
+    if not isinstance(jalali_year, int) or isinstance(jalali_year, bool) or not 1 <= jalali_year <= 9999:
+        raise ValueError("jalali_year must be an integer from 1 to 9999")
+    if work_order_type is not None and not work_order_type.strip():
+        raise ValueError("work_order_type must be a non-empty name when provided")
+    assets = read_excel(ASSETS_FILE)
+    locations = read_excel(LOCATIONS_FILE)
+    orders = read_excel(WORK_ORDERS_FILE)
+    calendar = read_excel(CALENDAR_FILE)
+    statuses = read_excel(WORK_ORDER_STATUSES_FILE)
+    types = read_excel(WORK_ORDER_TYPES_FILE)
+
+    _require_columns(orders, {"WorkOrderID", "WorkOrderNumber", "کد دستگاه", "تاریخ گزارش", "WorkOrderStatusID", "WorkOrderTypeID"}, WORK_ORDERS_FILE)
+    _require_columns(calendar, {"JalaliDate", "GregorianDate"}, CALENDAR_FILE)
+    _require_columns(statuses, {"WorkOrderStatusID", "WorkOrderStatusName"}, WORK_ORDER_STATUSES_FILE)
+    _require_columns(types, {"WorkOrderTypeID", "WorkOrderTypeName"}, WORK_ORDER_TYPES_FILE)
+    area_matches, area_asset_codes = _resolve_area_codes(area_name, locations, assets)
+    if not area_asset_codes:
+        raise ValueError(f"No assets are linked to factory area: {area_name}")
+    date_set, range_start, range_end = _load_jalali_date_range(calendar, jalali_year, start_month, end_month)
+
+    duplicate_type_ids = set(types["WorkOrderTypeID"].map(_clean).value_counts().pipe(lambda counts: counts[counts > 1]).index)
+    type_names: dict[str, str] = {}
+    type_ids_by_name: dict[str, set[str]] = {}
+    for _, row in types.iterrows():
+        type_id, type_label = _clean(row["WorkOrderTypeID"]), _clean(row["WorkOrderTypeName"])
+        if type_id:
+            type_names[type_id] = type_label
+            type_ids_by_name.setdefault(type_label.casefold(), set()).add(type_id)
+    duplicate_type_names = {name: ids for name, ids in type_ids_by_name.items() if len(ids) > 1}
+    if work_order_type:
+        wanted = work_order_type.strip().casefold()
+        matching_type_ids = type_ids_by_name.get(wanted, set())
+        if not matching_type_ids:
+            raise ValueError(f"Work-order type not found: {work_order_type}")
+        if wanted in duplicate_type_names:
+            raise ValueError(f"Work-order type name is ambiguous: {work_order_type}")
+
+    order_dates = orders["تاریخ گزارش"].map(_jalali_date)
+    area_mask = orders["کد دستگاه"].map(_clean).isin(area_asset_codes)
+    date_mask = order_dates.isin(date_set)
+    type_mask = (
+        orders["WorkOrderTypeID"].map(_clean).isin(matching_type_ids)
+        if work_order_type
+        else pd.Series(True, index=orders.index)
+    )
+    selected = orders.loc[area_mask & date_mask & type_mask].copy()
+    if selected["WorkOrderTypeID"].map(_clean).isin(duplicate_type_ids).any():
+        raise ValueError("Selected work orders reference duplicate WorkOrderTypeID values")
+    if selected["WorkOrderID"].map(_clean).eq("").any():
+        raise ValueError("Selected work orders contain blank WorkOrderID values")
+    selected = selected.drop_duplicates(subset=["WorkOrderID"], keep="first")
+
+    status_id_counts = statuses["WorkOrderStatusID"].map(_clean).value_counts()
+    duplicate_status_ids = set(status_id_counts[status_id_counts > 1].index)
+    selected_status_ids = set(selected["WorkOrderStatusID"].map(_clean))
+    if selected_status_ids & duplicate_status_ids:
+        raise ValueError("Selected work orders reference duplicate WorkOrderStatusID values")
+    status_names = {_clean(row["WorkOrderStatusID"]): _clean(row["WorkOrderStatusName"]) for _, row in statuses.iterrows() if _clean(row["WorkOrderStatusID"])}
+    type_counts: dict[str, int] = {}
+    status_counts: dict[tuple[str, str], int] = {}
+    unmatched_status: list[dict[str, str]] = []
+    for _, row in selected.iterrows():
+        type_name = type_names.get(_clean(row["WorkOrderTypeID"]), "نامشخص")
+        status_id = _clean(row["WorkOrderStatusID"])
+        status_name = status_names.get(status_id, "نامشخص") if status_id else "خالی"
+        if status_id and status_id not in status_names:
+            unmatched_status.append({"work_order_number": _clean(row["WorkOrderNumber"]), "reference": status_id})
+        if work_order_type:
+            type_counts[type_name] = type_counts.get(type_name, 0) + 1
+        key = (type_name, status_name)
+        status_counts[key] = status_counts.get(key, 0) + 1
+
+    by_type = []
+    for type_name in sorted(type_counts):
+        by_type.append({
+            "work_order_type": type_name,
+            "count": type_counts[type_name],
+            "statuses": [
+                {"status": status, "count": count}
+                for (name, status), count in sorted(status_counts.items())
+                if name == type_name
+            ],
+        })
+    return {
+        "area": area_name,
+        "matched_locations": area_matches,
+        "date_range": {"jalali_start": range_start, "jalali_end": range_end, "basis": "تاریخ گزارش"},
+        "type_filter": work_order_type,
+        "work_order_count": len(selected),
+        "work_order_types": by_type,
+        "status_counts": _status_counts(selected, status_names),
+        "unmatched_status_references": unmatched_status,
+        "unmatched_status_reference_count": len(unmatched_status),
+    }
+
+
+@mcp.tool(
+    name="summarize_area_work_orders",
+    description=(
+        "Summarize work orders for a factory area in an inclusive Jalali month range, grouped by work-order type and status. "
+        "Optionally filter by an exact WorkOrderTypeName such as اصلاحی or اضطراری. Uses report date and area location joins."
+    ),
+)
+def summarize_area_work_orders(
+    area_name: str,
+    jalali_year: int,
+    start_month: str,
+    end_month: str,
+    work_order_type: str | None = None,
+) -> dict[str, object]:
+    """Summarize area work orders by type and status for an inclusive Jalali month range."""
+    return _work_order_area_type_summary(area_name, jalali_year, start_month, end_month, work_order_type)
 
 
 @mcp.tool(
