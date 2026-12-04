@@ -111,6 +111,201 @@ def _load_jalali_date_range(calendar: pd.DataFrame, year: int, start_month: str,
     return selected_dates, min(selected_dates), max(selected_dates)
 
 
+def _resolve_asset_family_codes(assets: pd.DataFrame, equipment: str) -> tuple[pd.Series, set[str]]:
+    """Resolve an exact equipment identifier to its root asset and descendants."""
+    lookup = equipment.strip().casefold()
+    serial_matches = assets[assets["سریال نامبر"].map(_clean).str.casefold().eq(lookup)]
+    matches = serial_matches if not serial_matches.empty else assets[assets["TagNo"].map(_clean).str.casefold().eq(lookup)]
+    if matches.empty:
+        raise ValueError(f"Equipment not found by exact TagNo or serial number: {equipment}")
+
+    parent_by_code = {_clean(row["کد دستگاه"]): _clean(row["دستگاه والد"]) for _, row in assets.iterrows()}
+    root_codes: set[str] = set()
+    for value in matches["کد دستگاه"]:
+        code = _clean(value)
+        seen: set[str] = set()
+        while code and parent_by_code.get(code) and code not in seen:
+            seen.add(code)
+            code = parent_by_code[code]
+        if code:
+            root_codes.add(code)
+    if len(root_codes) > 1:
+        raise ValueError(f"Equipment identifier is ambiguous across asset families: {equipment}")
+
+    family_codes = set(root_codes)
+    changed = True
+    while changed:
+        descendants = {code for code, parent in parent_by_code.items() if parent in family_codes}
+        new_codes = descendants - family_codes
+        changed = bool(new_codes)
+        family_codes.update(new_codes)
+    return matches.iloc[0], family_codes
+
+
+def _mttr_report(
+    jalali_year: int,
+    start_month: str,
+    end_month: str,
+    equipment: str | None = None,
+    area_name: str | None = None,
+    component: str | None = None,
+) -> dict[str, object]:
+    """Calculate MTTR for an equipment family or area over Jalali months."""
+    if (equipment is None) == (area_name is None):
+        raise ValueError("Provide exactly one of equipment or area_name")
+    if equipment is not None and not equipment.strip():
+        raise ValueError("equipment must be non-empty")
+    if area_name is not None and not area_name.strip():
+        raise ValueError("area_name must be non-empty")
+    if component is not None and (not component.strip() or equipment is None):
+        raise ValueError("component must be non-empty and requires equipment")
+    if not isinstance(jalali_year, int) or isinstance(jalali_year, bool) or not 1 <= jalali_year <= 9999:
+        raise ValueError("jalali_year must be an integer from 1 to 9999")
+
+    first_month = _month_number(start_month, "start_month")
+    last_month = _month_number(end_month, "end_month")
+    if first_month > last_month:
+        raise ValueError("start_month must be less than or equal to end_month")
+
+    assets = read_excel(ASSETS_FILE)
+    orders = read_excel(WORK_ORDERS_FILE)
+    calendar = read_excel(CALENDAR_FILE)
+    statuses = read_excel(WORK_ORDER_STATUSES_FILE)
+    types = read_excel(WORK_ORDER_TYPES_FILE)
+    _require_columns(assets, {"کد دستگاه", "TagNo", "سریال نامبر", "دستگاه والد", "نام دستگاه", "محل استقرار"}, ASSETS_FILE)
+    _require_columns(orders, {"WorkOrderID", "WorkOrderNumber", "کد دستگاه", "WorkOrderStatusID", "WorkOrderTypeID", "DowntimeHours", "DowntimeMinutes"}, WORK_ORDERS_FILE)
+    _require_columns(calendar, {"JalaliDate", "JalaliMonthName"}, CALENDAR_FILE)
+    _require_columns(statuses, {"WorkOrderStatusID", "WorkOrderStatusName"}, WORK_ORDER_STATUSES_FILE)
+    _require_columns(types, {"WorkOrderTypeID", "WorkOrderTypeName"}, WORK_ORDER_TYPES_FILE)
+
+    date_column = "ActualStartDate" if "ActualStartDate" in orders.columns else "ActualStar"
+    if date_column not in orders.columns:
+        raise ValueError(f"{WORK_ORDERS_FILE.name} must contain ActualStartDate (actual work start date)")
+
+    area_locations: list[dict[str, str]] = []
+    selected_asset: pd.Series | None = None
+    if equipment is not None:
+        selected_asset, family_codes = _resolve_asset_family_codes(assets, equipment)
+        scope = "equipment_family"
+    else:
+        locations = read_excel(LOCATIONS_FILE)
+        area_locations, direct_codes = _resolve_area_codes(area_name or "", locations, assets)
+        parent_by_code = {_clean(row["کد دستگاه"]): _clean(row["دستگاه والد"]) for _, row in assets.iterrows()}
+        family_codes = set(direct_codes)
+        changed = True
+        while changed:
+            descendants = {code for code, parent in parent_by_code.items() if parent in family_codes}
+            new_codes = descendants - family_codes
+            changed = bool(new_codes)
+            family_codes.update(new_codes)
+        if not family_codes:
+            raise ValueError(f"No assets are linked to factory area: {area_name}")
+        scope = "area"
+
+    if component is not None:
+        component_asset, _component_codes = _resolve_asset_family_codes(assets, component)
+        component_code = _clean(component_asset["کد دستگاه"])
+        if component_code not in family_codes or component_code == _clean(selected_asset["کد دستگاه"]):
+            raise ValueError(f"Component is not a descendant of equipment: {component}")
+        family_codes = {component_code}
+        scope = "component"
+
+    date_set, range_start, range_end = _load_jalali_date_range(calendar, jalali_year, start_month, end_month)
+    calendar_dates = calendar[["JalaliDate", "JalaliMonthName"]].copy()
+    calendar_dates["_date"] = calendar_dates["JalaliDate"].map(_jalali_date)
+    date_to_month = {
+        _clean(row["_date"]): (int(_jalali_date(row["_date"])[5:7]), _clean(row["JalaliMonthName"]))
+        for _, row in calendar_dates.iterrows()
+        if _jalali_date(row["_date"]) in date_set
+    }
+
+    selected = orders[
+        orders["کد دستگاه"].map(_clean).isin(family_codes)
+        & orders[date_column].map(_jalali_date).isin(date_set)
+    ].copy()
+    if selected["WorkOrderID"].map(_clean).eq("").any():
+        raise ValueError("Selected work orders contain blank WorkOrderID values")
+    selected = selected.drop_duplicates(subset=["WorkOrderID"], keep="first")
+    status_counts = statuses["WorkOrderStatusID"].map(_clean).value_counts()
+    type_counts = types["WorkOrderTypeID"].map(_clean).value_counts()
+    if (status_counts > 1).any() and selected["WorkOrderStatusID"].map(_clean).isin(status_counts[status_counts > 1].index).any():
+        raise ValueError("Selected work orders reference duplicate WorkOrderStatusID values")
+    if (type_counts > 1).any() and selected["WorkOrderTypeID"].map(_clean).isin(type_counts[type_counts > 1].index).any():
+        raise ValueError("Selected work orders reference duplicate WorkOrderTypeID values")
+    status_names = {_clean(row["WorkOrderStatusID"]): _clean(row["WorkOrderStatusName"]) for _, row in statuses.iterrows()}
+    type_names = {_clean(row["WorkOrderTypeID"]): _clean(row["WorkOrderTypeName"]) for _, row in types.iterrows()}
+    selected["_status"] = selected["WorkOrderStatusID"].map(lambda value: status_names.get(_clean(value), "نامشخص"))
+    selected["_type"] = selected["WorkOrderTypeID"].map(lambda value: type_names.get(_clean(value), "نامشخص"))
+    selected["_date"] = selected[date_column].map(_jalali_date)
+    selected["_month"] = selected["_date"].map(lambda value: date_to_month.get(value, (None, ""))[0])
+    completed = {"اتمام یافته", "تایید کار انجام شده"}
+    measure_orders = selected[
+        selected["_type"].isin({"اصلاحی", "اضطراری"})
+        & selected["_status"].isin(completed)
+        & (selected["DowntimeHours"].notna() | selected["DowntimeMinutes"].notna())
+    ].copy()
+    measure_orders["_complete_downtime"] = measure_orders["DowntimeHours"].notna() & measure_orders["DowntimeMinutes"].notna()
+    valid = measure_orders[measure_orders["_complete_downtime"]].copy()
+    valid["_downtime_hours"] = valid["DowntimeHours"] + valid["DowntimeMinutes"] / 60
+
+    def summarize(group: pd.DataFrame) -> dict[str, object]:
+        hours = float(group["_downtime_hours"].sum()) if not group.empty else 0.0
+        count = int(group["WorkOrderID"].map(_clean).nunique())
+        return {"work_order_count": count, "total_downtime_hours": hours, "mttr_hours": hours / count if count else None}
+
+    def incomplete_count(group: pd.DataFrame) -> int:
+        return int((~group["_complete_downtime"]).sum())
+
+    by_asset: list[dict[str, object]] = []
+    asset_rows = assets[assets["کد دستگاه"].map(_clean).isin(family_codes)]
+    for _, asset in asset_rows.iterrows():
+        code = _clean(asset["کد دستگاه"])
+        group_all = measure_orders[measure_orders["کد دستگاه"].map(_clean).eq(code)]
+        group_valid = valid[valid["کد دستگاه"].map(_clean).eq(code)]
+        by_asset.append({
+            "asset_code": code,
+            "serial_number": _clean(asset["سریال نامبر"]),
+            "tag_number": _clean(asset["TagNo"]),
+            "name": _clean(asset["نام دستگاه"]),
+            **summarize(group_valid),
+            "incomplete_downtime_work_order_count": incomplete_count(group_all),
+        })
+    by_asset.sort(key=lambda row: (row["serial_number"].casefold(), row["asset_code"]))
+
+    monthly: list[dict[str, object]] = []
+    for month in range(first_month, last_month + 1):
+        all_month = measure_orders[measure_orders["_month"].eq(month)]
+        valid_month = valid[valid["_month"].eq(month)]
+        month_name_values = calendar_dates.loc[
+            calendar_dates["_date"].map(lambda value: value in date_set and _jalali_date(value)[5:7] == f"{month:02d}"),
+            "JalaliMonthName",
+        ]
+        month_name = _clean(month_name_values.iloc[0]) if not month_name_values.empty else ""
+        monthly.append({
+            "jalali_month": f"{jalali_year}/{month:02d}",
+            "month_name": month_name,
+            **summarize(valid_month),
+            "incomplete_downtime_work_order_count": incomplete_count(all_month),
+        })
+
+    return {
+        "scope": scope,
+        "equipment": equipment,
+        "component": component,
+        "area": area_name,
+        "matched_locations": area_locations,
+        "date_range": {"jalali_start": range_start, "jalali_end": range_end, "basis": date_column},
+        "work_order_filters": {"types": ["اصلاحی", "اضطراری"], "completed_statuses": sorted(completed), "has_any_downtime_value": True},
+        **summarize(valid),
+        "incomplete_downtime_work_order_count": incomplete_count(measure_orders),
+        "excluded_for_missing_both_downtime_values": int((
+            selected["_type"].isin({"اصلاحی", "اضطراری"}) & selected["_status"].isin(completed)
+        ).sum() - len(measure_orders)),
+        "monthly_trend": monthly,
+        "by_asset": by_asset,
+    }
+
+
 def _work_order_component_counts(
     equipment: str,
     jalali_year: int,
@@ -119,11 +314,6 @@ def _work_order_component_counts(
     include_zero_count_components: bool = False,
 ) -> dict[str, object]:
     """Count work orders by component for an equipment family and Jalali report-date range."""
-    if not str(equipment).strip():
-        raise ValueError("equipment must be a non-empty tag or serial number")
-    if not isinstance(jalali_year, int) or isinstance(jalali_year, bool) or not 1 <= jalali_year <= 9999:
-        raise ValueError("jalali_year must be an integer from 1 to 9999")
-
     if not str(equipment).strip():
         raise ValueError("equipment must be a non-empty tag or serial number")
     if not isinstance(jalali_year, int) or isinstance(jalali_year, bool) or not 1 <= jalali_year <= 9999:
@@ -404,6 +594,27 @@ def _work_order_area_type_summary(
         "unmatched_status_references": unmatched_status,
         "unmatched_status_reference_count": len(unmatched_status),
     }
+
+
+@mcp.tool(
+    name="calculate_mttr",
+    description=(
+        "Calculate MTTR in hours for an equipment family, an equipment component, or a factory area "
+        "within an inclusive Jalali month range, optionally returning a monthly trend. "
+        "Only corrective/emergency work orders in completed statuses with at least one downtime value qualify. "
+        "Equipment accepts exact TagNo or serial number; component is an asset TagNo or serial number within equipment."
+    ),
+)
+def calculate_mttr(
+    jalali_year: int,
+    start_month: str,
+    end_month: str,
+    equipment: str | None = None,
+    area_name: str | None = None,
+    component: str | None = None,
+) -> dict[str, object]:
+    """Calculate MTTR and monthly trend for equipment/component/area."""
+    return _mttr_report(jalali_year, start_month, end_month, equipment, area_name, component)
 
 
 @mcp.tool(
