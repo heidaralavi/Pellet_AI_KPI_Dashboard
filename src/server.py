@@ -13,8 +13,16 @@ from fastmcp import FastMCP
 
 from pelletpulse_excel import read_excel
 
-DEFAULT_LOCATIONS_FILE = Path(__file__).resolve().parents[1] / "data" / "AI_18_Locations.xlsx"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DEFAULT_LOCATIONS_FILE = DATA_DIR / "AI_18_Locations.xlsx"
 LOCATIONS_FILE = Path(os.environ.get("PELLETPULSE_LOCATIONS_FILE", DEFAULT_LOCATIONS_FILE)).resolve()
+ASSETS_FILE = Path(os.environ.get("PELLETPULSE_ASSETS_FILE", DATA_DIR / "AI_02_Assets.xlsx")).resolve()
+WORK_ORDERS_FILE = Path(os.environ.get("PELLETPULSE_WORK_ORDERS_FILE", DATA_DIR / "AI_08_WorkOrders.xlsx")).resolve()
+ASSET_COMPONENTS_FILE = Path(os.environ.get("PELLETPULSE_ASSET_COMPONENTS_FILE", DATA_DIR / "AI_32_AssetComponent.xlsx")).resolve()
+CALENDAR_FILE = Path(os.environ.get("PELLETPULSE_CALENDAR_FILE", DATA_DIR / "AI_01_Calendar.xlsx")).resolve()
+WORK_ORDER_STATUSES_FILE = Path(
+    os.environ.get("PELLETPULSE_WORK_ORDER_STATUSES_FILE", DATA_DIR / "AI_04_WorkOrderStatuses.xlsx")
+).resolve()
 
 mcp = FastMCP("PelletPulse")
 
@@ -49,6 +57,241 @@ def _read_location_names(path: Path | None = None) -> list[str]:
 def list_factory_areas() -> list[str]:
     """List factory area names. Tags may be added to the output in a future version."""
     return _read_location_names()
+
+
+def _require_columns(frame: pd.DataFrame, required: set[str], source: Path) -> None:
+    missing = sorted(required - set(frame.columns))
+    if missing:
+        raise ValueError(f"{source.name} is missing required columns: {', '.join(missing)}")
+
+
+def _clean(value: object) -> str:
+    if pd.isna(value):
+        return ""
+    return str(value).strip()
+
+
+def _ascii_digits(value: str) -> str:
+    return value.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")).translate(
+        str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    )
+
+
+def _jalali_date(value: object) -> str:
+    return _ascii_digits(_clean(value)).replace("-", "/")
+
+
+def _month_number(value: str, name: str) -> int:
+    digits = _ascii_digits(str(value).strip())
+    if not digits.isdigit() or not 1 <= int(digits) <= 12:
+        raise ValueError(f"{name} must be a Jalali month from 01 to 12")
+    return int(digits)
+
+
+def _work_order_component_counts(
+    equipment: str,
+    jalali_year: int,
+    start_month: str,
+    end_month: str,
+    include_zero_count_components: bool = False,
+) -> dict[str, object]:
+    """Count work orders by component for an equipment family and Jalali report-date range."""
+    if not str(equipment).strip():
+        raise ValueError("equipment must be a non-empty tag or serial number")
+    if not isinstance(jalali_year, int) or isinstance(jalali_year, bool) or not 1 <= jalali_year <= 9999:
+        raise ValueError("jalali_year must be an integer from 1 to 9999")
+
+    first_month = _month_number(start_month, "start_month")
+    last_month = _month_number(end_month, "end_month")
+    if first_month > last_month:
+        raise ValueError("start_month must be less than or equal to end_month")
+
+    assets = read_excel(ASSETS_FILE)
+    orders = read_excel(WORK_ORDERS_FILE)
+    components = read_excel(ASSET_COMPONENTS_FILE)
+    calendar = read_excel(CALENDAR_FILE)
+    statuses = read_excel(WORK_ORDER_STATUSES_FILE)
+
+    _require_columns(assets, {"کد دستگاه", "TagNo", "سریال نامبر", "دستگاه والد"}, ASSETS_FILE)
+    _require_columns(orders, {"WorkOrderID", "WorkOrderNumber", "کد دستگاه", "محل وقوع ( دستگاه )", "تاریخ گزارش", "WorkOrderStatusID"}, WORK_ORDERS_FILE)
+    _require_columns(components, {"ID", "کد دستگاه", "بالاسری", "عنوان آیتم", "TagNumber", "ComponentCode"}, ASSET_COMPONENTS_FILE)
+    _require_columns(calendar, {"JalaliDate", "GregorianDate"}, CALENDAR_FILE)
+    _require_columns(statuses, {"WorkOrderStatusID", "WorkOrderStatusName"}, WORK_ORDER_STATUSES_FILE)
+
+    lookup = str(equipment).strip().casefold()
+    serial_matches = assets[assets["سریال نامبر"].map(_clean).str.casefold().eq(lookup)]
+    matches = serial_matches if not serial_matches.empty else assets[assets["TagNo"].map(_clean).str.casefold().eq(lookup)]
+    if matches.empty:
+        raise ValueError(f"Equipment not found by exact TagNo or serial number: {equipment}")
+
+    parent_by_code = {_clean(row["کد دستگاه"]): _clean(row["دستگاه والد"]) for _, row in assets.iterrows()}
+    # Resolve matching rows to their top-level asset so a shared TagNo for components
+    # identifies the entire equipment family rather than unrelated same-tag records.
+    root_codes: set[str] = set()
+    for value in matches["کد دستگاه"]:
+        code = _clean(value)
+        seen: set[str] = set()
+        while code and parent_by_code.get(code) and code not in seen:
+            seen.add(code)
+            code = parent_by_code[code]
+        if code:
+            root_codes.add(code)
+    if len(root_codes) > 1:
+        raise ValueError(f"Equipment identifier is ambiguous across asset families: {equipment}")
+
+    # Include all asset descendants, not similarly named or unrelated equipment.
+    family_codes = set(root_codes)
+    changed = True
+    while changed:
+        descendants = {code for code, parent in parent_by_code.items() if parent in family_codes}
+        new_codes = descendants - family_codes
+        changed = bool(new_codes)
+        family_codes.update(new_codes)
+    missing_parent_codes = {parent for parent in parent_by_code.values() if parent and parent not in parent_by_code}
+    if any(parent_by_code.get(code, "") in missing_parent_codes for code in family_codes):
+        raise ValueError("Equipment family has an unresolved parent asset reference")
+
+    year = str(jalali_year)
+    # Resolve the inclusive Jalali month range through the project's calendar table.
+    calendar_dates = calendar["JalaliDate"].map(_jalali_date)
+    parsed_dates = calendar_dates.str.extract(r"^(\d{4})/(\d{2})/(\d{2})$")
+    year_month_mask = parsed_dates[0].eq(year)
+    month_numbers = pd.to_numeric(parsed_dates[1], errors="coerce")
+    valid_calendar_dates = year_month_mask & month_numbers.between(first_month, last_month)
+    range_calendar = calendar.loc[valid_calendar_dates].copy()
+    if range_calendar.empty:
+        raise ValueError(f"Calendar has no dates for Jalali range {year}/{first_month:02d} through {year}/{last_month:02d}")
+
+    # Validate that every month in the requested interval has calendar coverage.
+    available_months = set(month_numbers.loc[valid_calendar_dates].dropna().astype(int).tolist())
+    missing_months = sorted(set(range(first_month, last_month + 1)) - available_months)
+    if missing_months:
+        raise ValueError(f"Calendar is missing Jalali months: {', '.join(f'{year}/{month:02d}' for month in missing_months)}")
+
+    range_jalali_dates = set(range_calendar["JalaliDate"].map(_jalali_date))
+    range_start = min(range_jalali_dates)
+    range_end = max(range_jalali_dates)
+    order_dates = orders["تاریخ گزارش"].map(_jalali_date)
+    date_mask = order_dates.isin(range_jalali_dates)
+    family_mask = orders["کد دستگاه"].map(_clean).isin(family_codes)
+    selected = orders.loc[date_mask & family_mask].copy()
+    duplicate_work_order_ids = selected["WorkOrderID"].map(_clean).duplicated(keep="first")
+    duplicate_work_order_numbers = selected["WorkOrderNumber"].map(_clean).duplicated(keep="first")
+    duplicate_work_order_count = int((duplicate_work_order_ids | duplicate_work_order_numbers).sum())
+    selected = selected.drop_duplicates(subset=["WorkOrderID"], keep="first")
+    missing_work_order_id = selected["WorkOrderID"].map(_clean).eq("")
+    if missing_work_order_id.any():
+        raise ValueError("Selected work orders contain blank WorkOrderID values")
+
+    family_components = components[components["کد دستگاه"].map(_clean).isin(family_codes)]
+    component_id_counts = family_components["ID"].map(_clean).value_counts()
+    duplicate_component_ids = set(component_id_counts[component_id_counts > 1].index)
+    component_by_id = {
+        _clean(row["ID"]): row
+        for _, row in components.iterrows()
+        if _clean(row["ID"])
+        and _clean(row["کد دستگاه"]) in family_codes
+        and _clean(row["ID"]) not in duplicate_component_ids
+    }
+    status_names = {
+        _clean(row["WorkOrderStatusID"]): _clean(row["WorkOrderStatusName"])
+        for _, row in statuses.iterrows()
+        if _clean(row["WorkOrderStatusID"])
+    }
+    counts: dict[str, int] = {}
+    unmatched: list[dict[str, str]] = []
+    status_unmatched: list[dict[str, str]] = []
+    component_ids_any_family = set(components["ID"].map(_clean))
+    for _, order in selected.iterrows():
+        status_id = _clean(order["WorkOrderStatusID"])
+        if status_id and status_id not in status_names:
+            status_unmatched.append({"work_order_number": _clean(order["WorkOrderNumber"]), "reference": status_id})
+        component_id = _clean(order["محل وقوع ( دستگاه )"])
+        if component_id in duplicate_component_ids:
+            unmatched.append({"work_order_number": _clean(order["WorkOrderNumber"]), "reference": component_id, "reason": "ambiguous_component_id"})
+            continue
+        if not component_id:
+            unmatched.append({"work_order_number": _clean(order["WorkOrderNumber"]), "reference": "", "reason": "blank_component_reference"})
+            continue
+        component = component_by_id.get(component_id)
+        if component is None:
+            reason = "component_belongs_to_other_equipment_family" if component_id in component_ids_any_family else "component_not_found_in_component_table"
+            unmatched.append({"work_order_number": _clean(order["WorkOrderNumber"]), "reference": component_id, "reason": reason})
+            continue
+        counts[component_id] = counts.get(component_id, 0) + 1
+
+    # Include zero-count components too and retain hierarchy/context identifiers.
+    result_components = [
+        {
+            "component_id": component_id,
+            "name": _clean(component["عنوان آیتم"]),
+            "tag_number": _clean(component["TagNumber"]),
+            "component_code": _clean(component["ComponentCode"]),
+            "parent_component_id": _clean(component["بالاسری"]),
+            "work_order_count": counts.get(component_id, 0),
+        }
+        for component_id, component in component_by_id.items()
+        if include_zero_count_components or counts.get(component_id, 0) > 0
+    ]
+    result_components.sort(key=lambda row: (row["name"].casefold(), row["tag_number"].casefold(), row["component_id"]))
+
+    selected_asset = matches.iloc[0]
+    return {
+        "equipment": {
+            "query": str(equipment).strip(),
+            "tag_number": _clean(selected_asset["TagNo"]),
+            "serial_number": _clean(selected_asset["سریال نامبر"]),
+            "name": _clean(selected_asset.get("نام دستگاه", "")),
+            "asset_code": _clean(selected_asset["کد دستگاه"]),
+            "family_asset_count": len(family_codes),
+        },
+        "date_range": {"jalali_start": range_start, "jalali_end": range_end, "basis": "تاریخ گزارش"},
+        "work_order_count": len(selected),
+        "duplicate_work_order_records_ignored": duplicate_work_order_count,
+        "component_breakdown_scope": "all_components" if include_zero_count_components else "components_with_work_orders",
+        "component_breakdown_work_order_total": sum(item["work_order_count"] for item in result_components),
+        "components_omitted_zero_count": len(component_by_id) - len(result_components),
+        "status_counts": _status_counts(selected, status_names),
+        "unmatched_status_references": status_unmatched,
+        "unmatched_status_reference_count": len(status_unmatched),
+        "components": result_components,
+        "unmatched_component_references": unmatched,
+        "unmatched_component_reference_count": len(unmatched),
+    }
+
+
+def _status_counts(orders: pd.DataFrame, names: dict[str, str]) -> list[dict[str, object]]:
+    counts: dict[str, int] = {}
+    for status_id in orders["WorkOrderStatusID"].map(_clean):
+        name = names.get(status_id, "نامشخص") if status_id else "خالی"
+        counts[name] = counts.get(name, 0) + 1
+    return [{"status": status, "count": count} for status, count in sorted(counts.items())]
+
+
+@mcp.tool(
+    name="count_work_orders_by_component",
+    description=(
+        "Count work orders for an equipment and all asset descendants, grouped by referenced component, "
+        "within inclusive Jalali report-date months. Equipment accepts exact TagNo or serial number. "
+        "By default returns only components with work orders, status totals, and unresolved references; "
+        "set include_zero_count_components=true to include every component."
+    ),
+)
+def count_work_orders_by_component(
+    equipment: str,
+    jalali_year: int,
+    start_month: str,
+    end_month: str,
+    include_zero_count_components: bool = False,
+) -> dict[str, object]:
+    """Count work orders by component for inclusive Jalali months of report date."""
+    return _work_order_component_counts(
+        equipment,
+        jalali_year,
+        start_month,
+        end_month,
+        include_zero_count_components=include_zero_count_components,
+    )
 
 
 def main() -> None:

@@ -61,3 +61,112 @@ def test_registered_mcp_tool_has_expected_name() -> None:
 
     assert tool is not None
     assert tool.name == "list_factory_areas"
+
+
+def _table_workbook(path: Path, headers: list[str], rows: list[list[object]]) -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(headers)
+    for row in rows:
+        sheet.append(row)
+    workbook.save(path)
+
+
+def test_counts_work_orders_by_component_for_jalali_month_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = tmp_path / "assets.xlsx"
+    orders = tmp_path / "orders.xlsx"
+    components = tmp_path / "components.xlsx"
+    calendar = tmp_path / "calendar.xlsx"
+    statuses = tmp_path / "statuses.xlsx"
+
+    _table_workbook(
+        assets,
+        ["کد دستگاه", "TagNo", "سریال نامبر", "دستگاه والد", "نام دستگاه"],
+        [["asset-root", "0710FN02", "0710FN02", None, "فن"], ["asset-child", "0710FN02", "0710FN02.ME01", "asset-root", "موتور"]],
+    )
+    _table_workbook(
+        orders,
+        ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "محل وقوع ( دستگاه )", "تاریخ گزارش", "WorkOrderStatusID"],
+        [
+            ["wo1", "1", "asset-root", "component-root", "1404/01/01", "status-open"],
+            ["wo2", "2", "asset-child", "component-child", "1404/10/30", "status-done"],
+            ["wo3", "3", "asset-root", "missing-component", "1404/05/12", "status-unknown"],
+            ["wo4", "4", "asset-root", "component-root", "1404/11/01", "status-open"],
+            ["wo5", "5", "other-asset", "component-root", "1404/05/01", "status-open"],
+        ],
+    )
+    _table_workbook(
+        components,
+        ["ID", "کد دستگاه", "بالاسری", "عنوان آیتم", "TagNumber", "ComponentCode"],
+        [
+            ["component-root", "asset-root", None, "فن", "0710FN02", "C1"],
+            ["component-child", "asset-child", "component-root", "موتور", "ME01", "C2"],
+            ["component-unused", "asset-root", "component-root", "قطعه بدون دستورکار", "SP01", "C3"],
+        ],
+    )
+    calendar_rows = [
+        [f"1404/{month:02d}/{day:02d}", f"2025-{month:02d}-{day:02d}"]
+        for month in range(1, 11)
+        for day in range(1, 31)
+    ]
+    calendar_rows.extend([["1404/11/01", "2026-01-21"]])
+    _table_workbook(calendar, ["JalaliDate", "GregorianDate"], calendar_rows)
+    _table_workbook(statuses, ["WorkOrderStatusID", "WorkOrderStatusName"], [["status-open", "باز"], ["status-done", "اتمام یافته"]])
+
+    monkeypatch.setattr(server, "ASSETS_FILE", assets)
+    monkeypatch.setattr(server, "WORK_ORDERS_FILE", orders)
+    monkeypatch.setattr(server, "ASSET_COMPONENTS_FILE", components)
+    monkeypatch.setattr(server, "CALENDAR_FILE", calendar)
+    monkeypatch.setattr(server, "WORK_ORDER_STATUSES_FILE", statuses)
+
+    result = server.count_work_orders_by_component("0710FN02", 1404, "01", "10")
+
+    assert result["date_range"] == {"jalali_start": "1404/01/01", "jalali_end": "1404/10/30", "basis": "تاریخ گزارش"}
+    assert result["work_order_count"] == 3
+    assert len(result["components"]) == 2
+    assert result["components_omitted_zero_count"] == 1
+    assert result["component_breakdown_work_order_total"] == 2
+    assert {item["component_id"]: item["work_order_count"] for item in result["components"]} == {
+        "component-root": 1,
+        "component-child": 1,
+    }
+    assert result["status_counts"] == [
+        {"status": "اتمام یافته", "count": 1},
+        {"status": "باز", "count": 1},
+        {"status": "نامشخص", "count": 1},
+    ]
+    assert result["unmatched_component_reference_count"] == 1
+    assert result["unmatched_component_references"][0]["work_order_number"] == "3"
+    assert result["unmatched_status_reference_count"] == 1
+    assert result["unmatched_status_references"][0]["reference"] == "status-unknown"
+
+    complete_result = server.count_work_orders_by_component(
+        "0710FN02", 1404, "01", "10", include_zero_count_components=True
+    )
+    assert len(complete_result["components"]) == 3
+    assert complete_result["components_omitted_zero_count"] == 0
+    unused = next(item for item in complete_result["components"] if item["component_id"] == "component-unused")
+    assert unused["work_order_count"] == 0
+    assert {item["component_id"] for item in complete_result["components"]} == {
+        "component-root",
+        "component-child",
+        "component-unused",
+    }
+
+
+def test_component_count_tool_rejects_invalid_month_range() -> None:
+    with pytest.raises(ValueError, match="start_month"):
+        server._month_number("13", "start_month")
+    with pytest.raises(ValueError, match="start_month"):
+        server._work_order_component_counts("0710FN02", 1404, "10", "01")
+
+
+def test_component_count_tool_is_registered() -> None:
+    import asyncio
+
+    tool = asyncio.run(server.mcp.get_tool("count_work_orders_by_component"))
+
+    assert tool is not None
+    assert tool.name == "count_work_orders_by_component"
