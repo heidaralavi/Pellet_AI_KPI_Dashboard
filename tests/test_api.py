@@ -1,6 +1,10 @@
+import asyncio
+
 from fastapi.testclient import TestClient
 
+import analysis
 import api
+import server
 
 client = TestClient(api.app)
 
@@ -10,7 +14,7 @@ def test_health_check() -> None:
 
 
 def test_areas_returns_read_only_area_list(monkeypatch) -> None:
-    monkeypatch.setattr(api.data_server, "list_factory_areas", lambda: ["Balling", "Balling"])
+    monkeypatch.setattr(analysis, "list_factory_areas", lambda _config=None: ["Balling", "Balling"])
 
     response = client.get("/api/areas")
 
@@ -19,25 +23,68 @@ def test_areas_returns_read_only_area_list(monkeypatch) -> None:
 
 
 def test_equipment_options_include_resolved_area(monkeypatch) -> None:
-    import pandas as pd
-
-    def read_workbook(path):
-        if str(path).endswith("AI_02_Assets.xlsx"):
-            return pd.DataFrame({
-                "کد دستگاه": ["asset-1"],
-                "TagNo": ["TAG-1"],
-                "سریال نامبر": ["SERIAL-1"],
-                "نام دستگاه": ["فن"],
-                "محل استقرار": ["loc-1"],
-            })
-        return pd.DataFrame({"محل استقرار": ["loc-1"], "LocationName": ["Induration"]})
-
-    monkeypatch.setattr(api.data_server, "read_excel", read_workbook)
+    monkeypatch.setattr(
+        analysis,
+        "list_equipment",
+        lambda _config=None: [{
+            "serial_number": "SERIAL-1",
+            "tag_number": "TAG-1",
+            "name": "فن",
+            "area_name": "Induration",
+        }],
+    )
 
     response = client.get("/api/equipment")
 
     assert response.status_code == 200
     assert response.json()["equipment"][0]["area_name"] == "Induration"
+
+
+def test_api_and_mcp_adapters_use_same_service_contract(monkeypatch) -> None:
+    assert api.data_service is server.analysis
+    expected_mttr = {"mttr_hours": 2.5, "work_order_count": 2}
+    expected_components = {"work_order_count": 3, "components": [{"component_id": "c1", "work_order_count": 3}]}
+    expected_summary = {"area": "Area A", "work_order_count": 7}
+    calls = []
+
+    def fake_mttr(*args, **kwargs):
+        calls.append(("mttr", args, kwargs))
+        return expected_mttr
+
+    def fake_components(*args, **kwargs):
+        calls.append(("components", args, kwargs))
+        return expected_components
+
+    def fake_summary(*args, **kwargs):
+        calls.append(("summary", args, kwargs))
+        return expected_summary
+
+    monkeypatch.setattr(analysis, "calculate_mttr", fake_mttr)
+    monkeypatch.setattr(analysis, "count_work_orders_by_component", fake_components)
+    monkeypatch.setattr(analysis, "summarize_area_work_orders", fake_summary)
+
+    api_equipment = client.get(
+        "/api/equipment/EQ01/analysis",
+        params={"jalali_year": 1404, "start_month": "01", "end_month": "02"},
+    )
+    mcp_mttr = server.calculate_mttr(1404, "01", "02", equipment="EQ01")
+    mcp_components = server.count_work_orders_by_component("EQ01", 1404, "01", "02")
+
+    api_area = client.get(
+        "/api/overview",
+        params={"jalali_year": 1404, "start_month": "01", "end_month": "02", "area_name": "Area A"},
+    )
+    mcp_summary = server.summarize_area_work_orders("Area A", 1404, "01", "02")
+    mcp_area_mttr = server.calculate_mttr(1404, "01", "02", area_name="Area A")
+
+    assert api_equipment.status_code == api_area.status_code == 200
+    assert api_equipment.json() == {"mttr": mcp_mttr, "components": mcp_components}
+    assert api_equipment.json()["mttr"] == expected_mttr
+    assert api_equipment.json()["components"] == expected_components
+    assert api_area.json()["area_summary"] == mcp_summary == expected_summary
+    assert api_area.json()["mttr"] == mcp_area_mttr == expected_mttr
+    assert {kind for kind, _args, _kwargs in calls} == {"mttr", "components", "summary"}
+    assert all(kwargs["config"] is api.DEFAULT_DATA_CONFIG for _kind, _args, kwargs in calls)
 
 
 def test_api_reports_real_orders_for_seeded_area_and_equipment() -> None:
@@ -54,14 +101,14 @@ def test_api_reports_real_orders_for_seeded_area_and_equipment() -> None:
     assert overview.json()["area_summary"]["work_order_count"] == 1172
     assert overview.json()["mttr"]["work_order_count"] == 686
 
-    analysis = client.get(
+    analysis_response = client.get(
         "/api/equipment/0710FN02/analysis",
         params={"jalali_year": 1404, "start_month": "01", "end_month": "12"},
     )
-    assert analysis.status_code == 200
-    assert analysis.json()["mttr"]["work_order_count"] == 39
-    assert analysis.json()["components"]["work_order_count"] == 67
-    assert analysis.json()["components"]["components"]
+    assert analysis_response.status_code == 200
+    assert analysis_response.json()["mttr"]["work_order_count"] == 39
+    assert analysis_response.json()["components"]["work_order_count"] == 67
+    assert analysis_response.json()["components"]["components"]
 
 
 def test_api_reports_real_orders_for_blending_and_0510ga09() -> None:
@@ -73,13 +120,13 @@ def test_api_reports_real_orders_for_blending_and_0510ga09() -> None:
     assert overview.json()["area_summary"]["work_order_count"] == 289
     assert overview.json()["mttr"]["work_order_count"] > 0
 
-    analysis = client.get(
+    analysis_response = client.get(
         "/api/equipment/0510GA09/analysis",
         params={"jalali_year": 1404, "start_month": "01", "end_month": "12"},
     )
-    assert analysis.status_code == 200
-    assert analysis.json()["mttr"]["work_order_count"] == 0
-    assert analysis.json()["components"]["work_order_count"] == 0
+    assert analysis_response.status_code == 200
+    assert analysis_response.json()["mttr"]["work_order_count"] == 0
+    assert analysis_response.json()["components"]["work_order_count"] == 0
 
 
 def test_mttr_and_component_count_follow_different_documented_scopes() -> None:
@@ -97,13 +144,7 @@ def test_mttr_and_component_count_follow_different_documented_scopes() -> None:
 
 
 def test_years_returns_distinct_jalali_calendar_years(monkeypatch) -> None:
-    import pandas as pd
-
-    monkeypatch.setattr(
-        api.data_server,
-        "read_excel",
-        lambda _path: pd.DataFrame({"JalaliDate": ["1404/12/29", "1405/01/01", "bad"]}),
-    )
+    monkeypatch.setattr(analysis, "list_jalali_years", lambda _config=None: [1404, 1405])
 
     response = client.get("/api/years")
 
@@ -112,10 +153,10 @@ def test_years_returns_distinct_jalali_calendar_years(monkeypatch) -> None:
 
 
 def test_equipment_analysis_returns_mttr_and_component_counts(monkeypatch) -> None:
-    monkeypatch.setattr(api.data_server, "_mttr_report", lambda *args, **kwargs: {"mttr_hours": 2.5})
+    monkeypatch.setattr(analysis, "calculate_mttr", lambda *args, **kwargs: {"mttr_hours": 2.5})
     monkeypatch.setattr(
-        api.data_server,
-        "_work_order_component_counts",
+        analysis,
+        "count_work_orders_by_component",
         lambda *args, **kwargs: {"work_order_count": 4, "components": []},
     )
 

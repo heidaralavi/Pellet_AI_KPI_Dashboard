@@ -14,6 +14,7 @@
 ```bash
 uv sync
 uv run pytest -q
+cd web && npm ci && npm run build && npm run lint
 ```
 
 ## اجرای Web UI و API
@@ -62,6 +63,10 @@ PELLETPULSE_MCP_TRANSPORT=http uv run python src/server.py
 - تاریخ ورودی و خروجی کاربر شمسی است. اگر برای محاسبات تبدیل لازم باشد، از نگاشت فایل `AI_01_Calendar.xlsx` استفاده می‌شود.
 - روابط کلیدی ورک‌اوردر با دارایی، جزء، نوع و وضعیت در [نیازمندی‌ها](docs/REQUIREMENTS.md) و [تصمیم‌های داده](docs/DECISIONS.md) ثبت شده‌اند.
 - وظایف باز و وضعیت پیاده‌سازی در [TASKS](tasks/TASKS.md) دنبال می‌شوند.
+
+## معماری تحلیل مشترک
+
+FastAPI و FastMCP adapterهای جداگانه‌اند و هر دو منطق دامنه را از `src/analysis.py` می‌گیرند؛ API، سرور MCP را import نمی‌کند. مسیر workbookها در `src/data_config.py` از متغیرهای محیطی مشترک پیکربندی می‌شود. تعریف این مرز و محدودیت cache فرایندی در [تصمیم D-019](docs/DECISIONS.md) آمده است.
 
 ## تفسیر شمارش‌ها و محدودیت‌های داده
 

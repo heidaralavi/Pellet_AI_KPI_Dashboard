@@ -4,6 +4,8 @@ import pytest
 from openpyxl import Workbook
 
 import server
+import analysis
+from data_config import DataConfig
 
 
 def test_server_module_is_the_only_mcp_server_module() -> None:
@@ -32,26 +34,26 @@ def test_lists_location_names_in_order_and_preserves_duplicates(tmp_path: Path, 
         ["محل استقرار", "LocationName"],
         [["a", "Balling"], ["b", "Crane & Hoist"], ["c", "Balling"]],
     )
-    monkeypatch.setattr(server, "LOCATIONS_FILE", source)
+    config = DataConfig(Path("unused-assets"), Path("unused-orders"), Path("unused-components"), Path("unused-calendar"), source, Path("unused-status"), Path("unused-types"))
 
-    assert server.list_factory_areas() == ["Balling", "Crane & Hoist", "Balling"]
+    assert analysis.list_factory_areas(config) == ["Balling", "Crane & Hoist", "Balling"]
 
 
 def test_omits_blank_location_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "locations.xlsx"
     _locations_workbook(source, ["محل استقرار", "LocationName"], [["a", " Area "], ["b", None], ["c", ""]])
-    monkeypatch.setattr(server, "LOCATIONS_FILE", source)
+    config = DataConfig(Path("unused-assets"), Path("unused-orders"), Path("unused-components"), Path("unused-calendar"), source, Path("unused-status"), Path("unused-types"))
 
-    assert server.list_factory_areas() == ["Area"]
+    assert analysis.list_factory_areas(config) == ["Area"]
 
 
 def test_reports_missing_location_name_column(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "locations.xlsx"
     _locations_workbook(source, ["محل استقرار", "WrongName"], [["a", "Area"]])
-    monkeypatch.setattr(server, "LOCATIONS_FILE", source)
+    config = DataConfig(Path("unused-assets"), Path("unused-orders"), Path("unused-components"), Path("unused-calendar"), source, Path("unused-status"), Path("unused-types"))
 
     with pytest.raises(ValueError, match="LocationName"):
-        server.list_factory_areas()
+        analysis.list_factory_areas(config)
 
 
 def test_registered_mcp_tool_has_expected_name() -> None:
@@ -115,13 +117,9 @@ def test_counts_work_orders_by_component_for_jalali_month_range(
     _table_workbook(calendar, ["JalaliDate", "GregorianDate"], calendar_rows)
     _table_workbook(statuses, ["WorkOrderStatusID", "WorkOrderStatusName"], [["status-open", "باز"], ["status-done", "اتمام یافته"]])
 
-    monkeypatch.setattr(server, "ASSETS_FILE", assets)
-    monkeypatch.setattr(server, "WORK_ORDERS_FILE", orders)
-    monkeypatch.setattr(server, "ASSET_COMPONENTS_FILE", components)
-    monkeypatch.setattr(server, "CALENDAR_FILE", calendar)
-    monkeypatch.setattr(server, "WORK_ORDER_STATUSES_FILE", statuses)
+    config = DataConfig(assets, orders, components, calendar, tmp_path / "locations.xlsx", statuses, tmp_path / "types.xlsx")
 
-    result = server.count_work_orders_by_component("0710FN02", 1404, "01", "10")
+    result = analysis.count_work_orders_by_component("0710FN02", 1404, "01", "10", config=config)
 
     assert result["date_range"] == {"jalali_start": "1404/01/01", "jalali_end": "1404/10/30", "basis": "تاریخ گزارش"}
     assert result["work_order_count"] == 3
@@ -142,8 +140,8 @@ def test_counts_work_orders_by_component_for_jalali_month_range(
     assert result["unmatched_status_reference_count"] == 1
     assert result["unmatched_status_references"][0]["reference"] == "status-unknown"
 
-    complete_result = server.count_work_orders_by_component(
-        "0710FN02", 1404, "01", "10", include_zero_count_components=True
+    complete_result = analysis.count_work_orders_by_component(
+        "0710FN02", 1404, "01", "10", include_zero_count_components=True, config=config
     )
     assert len(complete_result["components"]) == 3
     assert complete_result["components_omitted_zero_count"] == 0
@@ -158,9 +156,9 @@ def test_counts_work_orders_by_component_for_jalali_month_range(
 
 def test_component_count_tool_rejects_invalid_month_range() -> None:
     with pytest.raises(ValueError, match="start_month"):
-        server._month_number("13", "start_month")
+        analysis._month_number("13", "start_month")
     with pytest.raises(ValueError, match="start_month"):
-        server._work_order_component_counts("0710FN02", 1404, "10", "01")
+        analysis.count_work_orders_by_component("0710FN02", 1404, "10", "01")
 
 
 def test_component_count_tool_is_registered() -> None:
@@ -205,14 +203,9 @@ def test_area_work_order_summary_filters_type_and_counts_statuses(
     _table_workbook(statuses, ["WorkOrderStatusID", "WorkOrderStatusName"], [["done", "اتمام یافته"], ["cancelled", "لغو شده"]])
     _table_workbook(types, ["WorkOrderTypeID", "WorkOrderTypeName"], [["corrective", "اصلاحی"], ["emergency", "اضطراری"]])
 
-    monkeypatch.setattr(server, "ASSETS_FILE", assets)
-    monkeypatch.setattr(server, "LOCATIONS_FILE", locations)
-    monkeypatch.setattr(server, "WORK_ORDERS_FILE", orders)
-    monkeypatch.setattr(server, "CALENDAR_FILE", calendar)
-    monkeypatch.setattr(server, "WORK_ORDER_STATUSES_FILE", statuses)
-    monkeypatch.setattr(server, "WORK_ORDER_TYPES_FILE", types)
+    config = DataConfig(assets, orders, tmp_path / "components.xlsx", calendar, locations, statuses, types)
 
-    corrective = server.summarize_area_work_orders("Balling", 1405, "01", "02", "اصلاحی")
+    corrective = analysis.summarize_area_work_orders("Balling", 1405, "01", "02", "اصلاحی", config=config)
     assert corrective["work_order_count"] == 3
     assert corrective["work_order_types"] == [
         {
@@ -221,7 +214,7 @@ def test_area_work_order_summary_filters_type_and_counts_statuses(
             "statuses": [{"status": "اتمام یافته", "count": 2}, {"status": "لغو شده", "count": 1}],
         }
     ]
-    emergency = server.summarize_area_work_orders("Balling", 1405, "01", "02", "اضطراری")
+    emergency = analysis.summarize_area_work_orders("Balling", 1405, "01", "02", "اضطراری", config=config)
     assert emergency["work_order_count"] == 1
     assert emergency["work_order_types"][0]["statuses"] == [{"status": "لغو شده", "count": 1}]
     assert len(corrective["matched_locations"]) == 2
@@ -276,14 +269,9 @@ def test_calculate_mttr_for_equipment_component_and_monthly_trend(
     _table_workbook(statuses, ["WorkOrderStatusID", "WorkOrderStatusName"], [["done", "اتمام یافته"], ["approved", "تایید کار انجام شده"], ["open", "باز"]])
     _table_workbook(types, ["WorkOrderTypeID", "WorkOrderTypeName"], [["corrective", "اصلاحی"], ["emergency", "اضطراری"], ["pm", "سرویس دوره ای - PM"]])
 
-    monkeypatch.setattr(server, "ASSETS_FILE", assets)
-    monkeypatch.setattr(server, "LOCATIONS_FILE", locations)
-    monkeypatch.setattr(server, "WORK_ORDERS_FILE", orders)
-    monkeypatch.setattr(server, "CALENDAR_FILE", calendar)
-    monkeypatch.setattr(server, "WORK_ORDER_STATUSES_FILE", statuses)
-    monkeypatch.setattr(server, "WORK_ORDER_TYPES_FILE", types)
+    config = DataConfig(assets, orders, tmp_path / "components.xlsx", calendar, locations, statuses, types)
 
-    result = server.calculate_mttr(1404, "01", "03", equipment="EQ01")
+    result = analysis.calculate_mttr(1404, "01", "03", equipment="EQ01", config=config)
     assert result["work_order_count"] == 3
     assert result["total_downtime_hours"] == pytest.approx(3.5)
     assert result["mttr_hours"] == pytest.approx(3.5 / 3)
@@ -311,22 +299,22 @@ def test_calculate_mttr_for_equipment_component_and_monthly_trend(
     assert result["monthly_trend"][0]["month_name"] == "فروردین"
     assert len(result["by_asset"]) == 2
 
-    component_result = server.calculate_mttr(1404, "01", "03", equipment="EQ01", component="EQ01.ME01")
+    component_result = analysis.calculate_mttr(1404, "01", "03", equipment="EQ01", component="EQ01.ME01", config=config)
     assert component_result["scope"] == "component"
     assert component_result["work_order_count"] == 1
     assert component_result["mttr_hours"] == 0
     assert component_result["by_asset"][0]["serial_number"] == "EQ01.ME01"
 
-    area_result = server.calculate_mttr(1404, "01", "03", area_name="Area A")
+    area_result = analysis.calculate_mttr(1404, "01", "03", area_name="Area A", config=config)
     assert area_result["scope"] == "area"
     assert area_result["work_order_count"] == 3
 
 
 def test_calculate_mttr_requires_exactly_one_scope() -> None:
     with pytest.raises(ValueError, match="exactly one"):
-        server.calculate_mttr(1404, "01", "12")
+        analysis.calculate_mttr(1404, "01", "12")
     with pytest.raises(ValueError, match="exactly one"):
-        server.calculate_mttr(1404, "01", "12", equipment="EQ01", area_name="Area A")
+        analysis.calculate_mttr(1404, "01", "12", equipment="EQ01", area_name="Area A")
 
 
 def test_mttr_tool_is_registered() -> None:

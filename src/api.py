@@ -8,21 +8,22 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-import server as data_server
+import analysis as data_service
+from data_config import DEFAULT_DATA_CONFIG
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Warm Excel cache once so first analysis is responsive."""
     for path in (
-        data_server.CALENDAR_FILE,
-        data_server.ASSETS_FILE,
-        data_server.ASSET_COMPONENTS_FILE,
-        data_server.LOCATIONS_FILE,
-        data_server.WORK_ORDER_STATUSES_FILE,
-        data_server.WORK_ORDER_TYPES_FILE,
-        data_server.WORK_ORDERS_FILE,
+        DEFAULT_DATA_CONFIG.calendar_file,
+        DEFAULT_DATA_CONFIG.assets_file,
+        DEFAULT_DATA_CONFIG.asset_components_file,
+        DEFAULT_DATA_CONFIG.locations_file,
+        DEFAULT_DATA_CONFIG.work_order_statuses_file,
+        DEFAULT_DATA_CONFIG.work_order_types_file,
+        DEFAULT_DATA_CONFIG.work_orders_file,
     ):
-        data_server.read_excel(path)
+        data_service.read_excel(path)
     yield
 
 
@@ -44,7 +45,7 @@ def health() -> dict[str, str]:
 @app.get("/api/areas")
 def areas() -> dict[str, list[str]]:
     try:
-        return {"areas": data_server.list_factory_areas()}
+        return {"areas": data_service.list_factory_areas(DEFAULT_DATA_CONFIG)}
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -52,18 +53,7 @@ def areas() -> dict[str, list[str]]:
 @app.get("/api/years")
 def available_years() -> dict[str, list[int]]:
     try:
-        calendar = data_server.read_excel(data_server.CALENDAR_FILE)
-        data_server._require_columns(calendar, {"JalaliDate"}, data_server.CALENDAR_FILE)
-        years = sorted(
-            {
-                int(match.group(1))
-                for value in calendar["JalaliDate"]
-                if (match := re.match(r"^(\d{4})/", data_server._jalali_date(value)))
-            }
-        )
-        if not years:
-            raise ValueError("Calendar workbook has no valid Jalali dates")
-        return {"years": years}
+        return {"years": data_service.list_jalali_years(DEFAULT_DATA_CONFIG)}
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -71,32 +61,7 @@ def available_years() -> dict[str, list[int]]:
 @app.get("/api/equipment")
 def equipment_list() -> dict[str, list[dict[str, str]]]:
     try:
-        assets = data_server.read_excel(data_server.ASSETS_FILE)
-        data_server._require_columns(
-            assets,
-            {"کد دستگاه", "TagNo", "سریال نامبر", "نام دستگاه"},
-            data_server.ASSETS_FILE,
-        )
-        locations = data_server.read_excel(data_server.LOCATIONS_FILE)
-        data_server._require_columns(locations, {"محل استقرار", "LocationName"}, data_server.LOCATIONS_FILE)
-        location_names = {
-            data_server._clean(row["محل استقرار"]): data_server._clean(row["LocationName"])
-            for _, row in locations.iterrows()
-        }
-        records: list[dict[str, str]] = []
-        for _, row in assets.iterrows():
-            serial = data_server._clean(row["سریال نامبر"])
-            if not serial:
-                continue
-            records.append(
-                {
-                    "serial_number": serial,
-                    "tag_number": data_server._clean(row["TagNo"]),
-                    "name": data_server._clean(row["نام دستگاه"]),
-                    "area_name": location_names.get(data_server._clean(row["محل استقرار"]), "نامشخص"),
-                }
-            )
-        return {"equipment": records}
+        return {"equipment": data_service.list_equipment(DEFAULT_DATA_CONFIG)}
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -112,11 +77,11 @@ def overview(
         raise HTTPException(status_code=422, detail="ماه شروع باید کوچک‌تر یا مساوی ماه پایان باشد")
     try:
         if area_name:
-            summary = data_server._work_order_area_type_summary(
-                area_name, jalali_year, start_month, end_month
+            summary = data_service.summarize_area_work_orders(
+                area_name, jalali_year, start_month, end_month, config=DEFAULT_DATA_CONFIG
             )
-            mttr = data_server._mttr_report(
-                jalali_year, start_month, end_month, area_name=area_name
+            mttr = data_service.calculate_mttr(
+                jalali_year, start_month, end_month, area_name=area_name, config=DEFAULT_DATA_CONFIG
             )
         else:
             summary = None
@@ -138,11 +103,11 @@ def equipment_analysis(
     if int(start_month) > int(end_month):
         raise HTTPException(status_code=422, detail="ماه شروع باید کوچک‌تر یا مساوی ماه پایان باشد")
     try:
-        mttr = data_server._mttr_report(
-            jalali_year, start_month, end_month, equipment=serial_number
+        mttr = data_service.calculate_mttr(
+            jalali_year, start_month, end_month, equipment=serial_number, config=DEFAULT_DATA_CONFIG
         )
-        components = data_server._work_order_component_counts(
-            serial_number, jalali_year, start_month, end_month
+        components = data_service.count_work_orders_by_component(
+            serial_number, jalali_year, start_month, end_month, config=DEFAULT_DATA_CONFIG
         )
         return {"mttr": mttr, "components": components}
     except (FileNotFoundError, ValueError) as exc:
