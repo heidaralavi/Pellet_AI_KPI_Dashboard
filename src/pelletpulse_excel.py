@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -29,28 +30,50 @@ def _unique_headers(values: tuple[Any, ...]) -> list[str]:
     return result
 
 
+def _read_excel_frame(
+    path: str,
+    sheet_name: str | int,
+    file_mtime_ns: int,
+    file_size: int,
+    kwargs_items: tuple[tuple[str, Any], ...],
+) -> pd.DataFrame:
+    """Read one workbook snapshot and retain it in the process-local cache."""
+    del file_mtime_ns, file_size  # Included in the cache key for invalidation.
+    options = dict(kwargs_items)
+    raw = pd.read_excel(path, sheet_name=sheet_name, header=None, **options)
+    if raw.empty:
+        return raw
+
+    original_headers = tuple(raw.iloc[0].tolist())
+    frame = raw.iloc[1:].copy().reset_index(drop=True)
+    frame.columns = _unique_headers(original_headers)
+    frame.attrs["original_headers"] = original_headers
+    return frame
+
+
+_read_excel_frame_cached = lru_cache(maxsize=16)(_read_excel_frame)
+
+
 def read_excel(
     path: str | Path,
     *,
     sheet_name: str | int = 0,
     **kwargs: Any,
 ) -> pd.DataFrame:
-    """Read a worksheet without failing or losing fields on repeated headers.
+    """Read a worksheet safely, using a copy of a cached file snapshot.
 
     Repeated headers receive stable ``__2``, ``__3`` suffixes. Empty header
     cells receive positional ``unnamed_column_N`` names. Source files remain
-    unchanged; the original header row is retained in ``DataFrame.attrs``.
+    unchanged. Results are cached per file modification time/size and a copy
+    is returned to prevent callers from mutating the shared cached frame.
     """
     if "header" in kwargs or "names" in kwargs:
         raise TypeError("header and names are managed by this Excel reader")
 
-    raw = pd.read_excel(path, sheet_name=sheet_name, header=None, **kwargs)
-    if raw.empty:
-        return raw
-
-    original_headers = tuple(raw.iloc[0].tolist())
-    headers = _unique_headers(original_headers)
-    frame = raw.iloc[1:].copy().reset_index(drop=True)
-    frame.columns = headers
-    frame.attrs["original_headers"] = original_headers
-    return frame
+    source = Path(path).resolve(strict=True)
+    stat = source.stat()
+    options = tuple(sorted(kwargs.items()))
+    frame = _read_excel_frame_cached(
+        str(source), sheet_name, stat.st_mtime_ns, stat.st_size, options
+    )
+    return frame.copy(deep=True)

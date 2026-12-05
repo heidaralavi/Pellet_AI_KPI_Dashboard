@@ -34,6 +34,21 @@ def test_blank_and_pandas_unnamed_headers_get_safe_names(tmp_path: Path) -> None
     assert result.iloc[0].tolist() == ["A", "B", "C", "D"]
 
 
+def test_cached_excel_reader_returns_independent_frames(monkeypatch, tmp_path: Path) -> None:
+    import pelletpulse_excel
+
+    source = tmp_path / "cached.xlsx"
+    _workbook(source, ["Name"], ["source"])
+    pelletpulse_excel._read_excel_frame_cached.cache_clear()
+
+    first = read_excel(source)
+    first.loc[0, "Name"] = "mutated"
+    second = read_excel(source)
+
+    assert second.loc[0, "Name"] == "source"
+    assert pelletpulse_excel._read_excel_frame_cached.cache_info().hits == 1
+
+
 def test_current_assets_duplicate_header_is_preserved_without_suffix_loss() -> None:
     source = Path("data/AI_02_Assets.xlsx")
     if not source.exists():

@@ -288,6 +288,22 @@ def test_calculate_mttr_for_equipment_component_and_monthly_trend(
     assert result["total_downtime_hours"] == pytest.approx(3.5)
     assert result["mttr_hours"] == pytest.approx(3.5 / 3)
     assert result["incomplete_downtime_work_order_count"] == 1
+    assert result["by_work_order_type"] == [
+        {
+            "work_order_type": "اصلاحی",
+            "work_order_count": 2,
+            "total_downtime_hours": 2.5,
+            "mttr_hours": 1.25,
+            "incomplete_downtime_work_order_count": 1,
+        },
+        {
+            "work_order_type": "اضطراری",
+            "work_order_count": 1,
+            "total_downtime_hours": 1.0,
+            "mttr_hours": 1.0,
+            "incomplete_downtime_work_order_count": 0,
+        },
+    ]
     assert result["excluded_for_missing_both_downtime_values"] == 1
     assert result["monthly_trend"][0]["mttr_hours"] == pytest.approx(1.75)
     assert result["monthly_trend"][1]["mttr_hours"] == 0

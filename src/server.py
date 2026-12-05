@@ -256,6 +256,16 @@ def _mttr_report(
     def incomplete_count(group: pd.DataFrame) -> int:
         return int((~group["_complete_downtime"]).sum())
 
+    by_work_order_type: list[dict[str, object]] = []
+    for work_order_type in ("اصلاحی", "اضطراری"):
+        type_all = measure_orders[measure_orders["_type"].eq(work_order_type)]
+        type_valid = valid[valid["_type"].eq(work_order_type)]
+        by_work_order_type.append({
+            "work_order_type": work_order_type,
+            **summarize(type_valid),
+            "incomplete_downtime_work_order_count": incomplete_count(type_all),
+        })
+
     by_asset: list[dict[str, object]] = []
     asset_rows = assets[assets["کد دستگاه"].map(_clean).isin(family_codes)]
     for _, asset in asset_rows.iterrows():
@@ -298,6 +308,7 @@ def _mttr_report(
         "work_order_filters": {"types": ["اصلاحی", "اضطراری"], "completed_statuses": sorted(completed), "has_any_downtime_value": True},
         **summarize(valid),
         "incomplete_downtime_work_order_count": incomplete_count(measure_orders),
+        "by_work_order_type": by_work_order_type,
         "excluded_for_missing_both_downtime_values": int((
             selected["_type"].isin({"اصلاحی", "اضطراری"}) & selected["_status"].isin(completed)
         ).sum() - len(measure_orders)),
