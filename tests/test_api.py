@@ -40,6 +40,30 @@ def test_equipment_options_include_resolved_area(monkeypatch) -> None:
     assert response.json()["equipment"][0]["area_name"] == "Induration"
 
 
+def test_api_returns_clear_error_for_missing_required_workbook_column(monkeypatch) -> None:
+    def fail_for_schema(_config=None):
+        raise ValueError("AI_18_Locations.xlsx is missing required columns: LocationName")
+
+    monkeypatch.setattr(analysis, "list_factory_areas", fail_for_schema)
+
+    response = client.get("/api/areas")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "AI_18_Locations.xlsx is missing required columns: LocationName"
+
+
+def test_api_returns_service_unavailable_for_missing_workbook(monkeypatch) -> None:
+    def fail_for_missing_file(_config=None):
+        raise FileNotFoundError("Locations workbook not found: /tmp/locations.xlsx")
+
+    monkeypatch.setattr(analysis, "list_factory_areas", fail_for_missing_file)
+
+    response = client.get("/api/areas")
+
+    assert response.status_code == 503
+    assert "Locations workbook not found" in response.json()["detail"]
+
+
 def test_api_and_mcp_adapters_use_same_service_contract(monkeypatch) -> None:
     assert api.data_service is server.analysis
     expected_mttr = {"mttr_hours": 2.5, "work_order_count": 2}

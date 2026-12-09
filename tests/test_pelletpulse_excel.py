@@ -49,6 +49,26 @@ def test_cached_excel_reader_returns_independent_frames(monkeypatch, tmp_path: P
     assert pelletpulse_excel._read_excel_frame_cached.cache_info().hits == 1
 
 
+def test_empty_workbook_is_rejected_with_a_clear_error(tmp_path: Path) -> None:
+    source = tmp_path / "empty.xlsx"
+    Workbook().save(source)
+
+    import pytest
+
+    with pytest.raises(ValueError, match="empty or has no header row|no worksheets"):
+        read_excel(source)
+
+
+def test_corrupt_workbook_is_rejected_with_a_clear_error(tmp_path: Path) -> None:
+    source = tmp_path / "corrupt.xlsx"
+    source.write_bytes(b"not an Excel workbook")
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Unable to read Excel workbook"):
+        read_excel(source)
+
+
 def test_current_assets_duplicate_header_is_preserved_without_suffix_loss() -> None:
     source = Path("data/AI_02_Assets.xlsx")
     if not source.exists():

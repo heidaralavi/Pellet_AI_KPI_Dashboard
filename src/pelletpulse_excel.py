@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -40,9 +41,15 @@ def _read_excel_frame(
     """Read one workbook snapshot and retain it in the process-local cache."""
     del file_mtime_ns, file_size  # Included in the cache key for invalidation.
     options = dict(kwargs_items)
-    raw = pd.read_excel(path, sheet_name=sheet_name, header=None, **options)
+    try:
+        with zipfile.ZipFile(path) as workbook:
+            if "xl/workbook.xml" not in workbook.namelist():
+                raise ValueError("workbook has no worksheets")
+        raw = pd.read_excel(path, sheet_name=sheet_name, header=None, **options)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        raise ValueError("Unable to read Excel workbook: invalid format or unreadable structure") from exc
     if raw.empty:
-        return raw
+        raise ValueError("Excel workbook is empty or has no header row")
 
     original_headers = tuple(raw.iloc[0].tolist())
     frame = raw.iloc[1:].copy().reset_index(drop=True)
