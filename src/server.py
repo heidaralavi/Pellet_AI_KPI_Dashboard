@@ -96,6 +96,62 @@ def count_work_orders_by_component(
         config=DEFAULT_DATA_CONFIG,
     )
 
+
+@mcp.tool(
+    name="summarize_work_order_material_plan",
+    description=(
+        "List planned parts/materials for one exact work-order number or WorkOrderID. "
+        "Returns user-facing part code and description, unit, planned WorkOrderPartQty, "
+        "StandardForecastQty, installed quantity when present, and their comparison. "
+        "This is the material plan, not proof of warehouse delivery or actual consumption."
+    ),
+)
+def summarize_work_order_material_plan(work_order: str) -> dict[str, object]:
+    """Compare a work order's planned material with its standard forecast."""
+    return analysis.summarize_work_order_material_plan(work_order, config=DEFAULT_DATA_CONFIG)
+
+
+@mcp.tool(
+    name="top_forecast_materials_by_equipment",
+    description=(
+        "Return the top N parts by summed StandardForecastQty for work orders belonging to an equipment family "
+        "whose Jalali report dates fall in the inclusive YYYY/MM/DD range. Equipment accepts exact serial number or TagNo. "
+        "Quantities are grouped by part and UnitID; different units are kept separate. Missing forecast rows are reported. "
+        "This ranks plan forecasts, not actual issues or consumption."
+    ),
+)
+def top_forecast_materials_by_equipment(
+    equipment: str,
+    start_date: str,
+    end_date: str,
+    limit: int = 10,
+) -> dict[str, object]:
+    """Rank forecast quantities of planned materials for an equipment family and inclusive Jalali date range."""
+    return analysis.top_forecast_materials_by_equipment(
+        equipment, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG
+    )
+
+
+@mcp.tool(
+    name="top_forecast_materials_by_area",
+    description=(
+        "Return the top N materials by summed StandardForecastQty for a named factory area and inclusive Jalali date range. "
+        "Uses work-order report date and area-to-asset links, including asset descendants. "
+        "Quantities are grouped by part and UnitID; this is planned forecast, not actual consumption."
+    ),
+)
+def top_forecast_materials_by_area(
+    area_name: str,
+    start_date: str,
+    end_date: str,
+    limit: int = 5,
+) -> dict[str, object]:
+    """Rank planned forecast materials for a factory area and inclusive Jalali date range."""
+    return analysis.top_forecast_materials_by_area(
+        area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG
+    )
+
+
 _require_columns = analysis._require_columns
 _clean = analysis._clean
 _ascii_digits = analysis._ascii_digits

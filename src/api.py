@@ -114,6 +114,55 @@ def equipment_analysis(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/api/work-orders/{work_order}/material-plan")
+def work_order_material_plan(work_order: str) -> dict[str, object]:
+    """Return planned material rows and standard-forecast comparison for one work order."""
+    try:
+        return data_service.summarize_work_order_material_plan(work_order, config=DEFAULT_DATA_CONFIG)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/equipment/{serial_number}/top-forecast-materials")
+def top_forecast_materials(
+    serial_number: str,
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    limit: int = Query(default=10, ge=1, le=100),
+) -> dict[str, object]:
+    """Rank planned forecast quantities by material for inclusive Jalali dates."""
+    if not re.fullmatch(r"[\w.\-]+", serial_number, flags=re.UNICODE):
+        raise HTTPException(status_code=422, detail="شناسهٔ تجهیز معتبر نیست")
+    try:
+        return data_service.top_forecast_materials_by_equipment(
+            serial_number, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/areas/{area_name}/top-forecast-materials")
+def top_forecast_materials_area(
+    area_name: str,
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    limit: int = Query(default=5, ge=1, le=100),
+) -> dict[str, object]:
+    """Rank planned forecast quantities for work orders in a factory area."""
+    try:
+        return data_service.top_forecast_materials_by_area(
+            area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 if __name__ == "__main__":
     import uvicorn
 

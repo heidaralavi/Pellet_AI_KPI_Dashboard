@@ -638,3 +638,348 @@ def summarize_area_work_orders(
         "unmatched_status_references": unmatched_status,
         "unmatched_status_reference_count": len(unmatched_status),
     }
+
+
+def _work_order_material_context(config: DataConfig) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Load and validate material-plan tables and build resolved lookup frames."""
+    plans = read_excel(config.work_order_material_plan_file)
+    orders = read_excel(config.work_orders_file)
+    assets = read_excel(config.assets_file)
+    parts = read_excel(config.parts_file)
+    units = read_excel(config.units_file)
+    _require_columns(
+        plans,
+        {"WorkOrderMaterialPlanID", "WorkOrderID", "کد دستگاه", "کد قطعه", "UnitID", "WorkOrderPartQty", "StandardForecastQty", "تعداد نصبی قطعه"},
+        config.work_order_material_plan_file,
+    )
+    _require_columns(orders, {"WorkOrderID", "WorkOrderNumber", "کد دستگاه"}, config.work_orders_file)
+    _require_columns(assets, {"کد دستگاه", "TagNo", "سریال نامبر", "نام دستگاه", "دستگاه والد"}, config.assets_file)
+    # AI_06_Parts has duplicate first/second headers; the shared Excel reader
+    # preserves their source order and suffixes the second as "کد قطعه__2".
+    _require_columns(parts, {"کد قطعه", "کد قطعه__2", "شرح قطعه"}, config.parts_file)
+    _require_columns(units, {"UnitID", "UnitName"}, config.units_file)
+    for frame, key, source in (
+        (plans, "WorkOrderMaterialPlanID", config.work_order_material_plan_file),
+        (orders, "WorkOrderID", config.work_orders_file),
+        (assets, "کد دستگاه", config.assets_file),
+        (parts, "کد قطعه", config.parts_file),
+        (units, "UnitID", config.units_file),
+    ):
+        keys = frame[key].map(_clean)
+        if keys.eq("").any() or keys.duplicated().any():
+            raise ValueError(f"{source.name} must have non-empty unique {key} values")
+
+    order_by_id = {_clean(row["WorkOrderID"]): row for _, row in orders.iterrows()}
+    asset_by_code = {_clean(row["کد دستگاه"]): row for _, row in assets.iterrows()}
+    part_by_id = {_clean(row["کد قطعه"]): row for _, row in parts.iterrows()}
+    unit_by_id = {_clean(row["UnitID"]): row for _, row in units.iterrows()}
+    resolved_rows: list[dict[str, object]] = []
+    unmatched_counts: dict[str, int] = {"work_order": 0, "asset": 0, "part": 0, "unit": 0}
+    for _, plan in plans.iterrows():
+        order_id = _clean(plan["WorkOrderID"])
+        asset_code = _clean(plan["کد دستگاه"])
+        part_id = _clean(plan["کد قطعه"])
+        unit_id = _clean(plan["UnitID"])
+        order = order_by_id.get(order_id)
+        asset = asset_by_code.get(asset_code)
+        part = part_by_id.get(part_id)
+        unit = unit_by_id.get(unit_id)
+        unmatched_counts["work_order"] += int(order is None)
+        unmatched_counts["asset"] += int(asset is None)
+        unmatched_counts["part"] += int(part is None)
+        unmatched_counts["unit"] += int(bool(unit_id) and unit is None)
+        asset_mismatch = order is not None and asset_code != _clean(order["کد دستگاه"])
+        resolved_rows.append({
+            "plan_id": _clean(plan["WorkOrderMaterialPlanID"]),
+            "work_order_id": order_id,
+            "work_order_number": _clean(order["WorkOrderNumber"]) if order is not None else "",
+            "asset_code": asset_code,
+            "equipment_serial_number": _clean(asset["سریال نامبر"]) if asset is not None else "",
+            "equipment_tag_number": _clean(asset["TagNo"]) if asset is not None else "",
+            "equipment_name": _clean(asset["نام دستگاه"]) if asset is not None else "",
+            "part_id": part_id,
+            "part_code": _clean(part["کد قطعه__2"]) if part is not None else "",
+            "part_description": _clean(part["شرح قطعه"]) if part is not None else "",
+            "unit_id": unit_id,
+            "unit_name": _clean(unit["UnitName"]) if unit is not None else "",
+            "asset_mismatch": bool(asset_mismatch),
+            "planned_quantity": _optional_number(plan["WorkOrderPartQty"]),
+            "standard_forecast_quantity": _optional_number(plan["StandardForecastQty"]),
+            "installed_quantity": _optional_number(plan["تعداد نصبی قطعه"]),
+            "standard_unit_price": _optional_number(plan.get("StandardUnitPrice")),
+        })
+    return pd.DataFrame(resolved_rows), orders, assets, plans, pd.DataFrame([unmatched_counts])
+
+
+def _optional_number(value: object) -> float | None:
+    """Preserve missing numbers as None and numeric zero as 0.0."""
+    if value is None or (isinstance(value, str) and not value.strip()) or pd.isna(value):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Expected numeric material-plan quantity, got {value!r}") from exc
+
+
+def _material_totals(rows: pd.DataFrame) -> dict[str, object]:
+    """Summarize plan, standard, and installed amounts without conflating blanks."""
+    def total(column: str) -> float | None:
+        values = [value for value in rows[column].tolist() if pd.notna(value)]
+        return float(sum(values)) if values else None
+
+    planned = total("planned_quantity")
+    standard = total("standard_forecast_quantity")
+    installed = total("installed_quantity")
+    return {
+        "planned_quantity": planned,
+        "standard_forecast_quantity": standard,
+        "installed_quantity": installed,
+        "planned_minus_standard_quantity": planned - standard if planned is not None and standard is not None else None,
+        "standard_forecast_missing_count": int(rows["standard_forecast_quantity"].isna().sum()),
+    }
+
+
+def summarize_work_order_material_plan(
+    work_order: str,
+    *,
+    config: DataConfig | None = None,
+) -> dict[str, object]:
+    """List planned parts and compare required quantity with standard forecast for one work order."""
+    if not str(work_order).strip():
+        raise ValueError("work_order must be a non-empty work-order number or ID")
+    settings = _config(config)
+    resolved, orders, _assets, _plans, _ = _work_order_material_context(settings)
+    query = str(work_order).strip().casefold()
+    order_matches = orders[
+        orders["WorkOrderNumber"].map(_clean).str.casefold().eq(query)
+        | orders["WorkOrderID"].map(_clean).str.casefold().eq(query)
+    ]
+    if order_matches.empty:
+        raise ValueError(f"Work order not found by exact number or ID: {work_order}")
+    if order_matches["WorkOrderID"].map(_clean).nunique() != 1:
+        raise ValueError(f"Work-order number or ID is ambiguous: {work_order}")
+    order = order_matches.iloc[0]
+    selected = resolved[resolved["work_order_id"].eq(_clean(order["WorkOrderID"]))]
+    details = selected.drop(columns=["asset_mismatch"]).where(pd.notna(selected), None).to_dict(orient="records")
+    for detail in details:
+        detail["planned_minus_standard_quantity"] = (
+            detail["planned_quantity"] - detail["standard_forecast_quantity"]
+            if detail["planned_quantity"] is not None and detail["standard_forecast_quantity"] is not None
+            else None
+        )
+    return {
+        "work_order": {
+            "work_order_id": _clean(order["WorkOrderID"]),
+            "work_order_number": _clean(order["WorkOrderNumber"]),
+            "equipment_asset_code": _clean(order["کد دستگاه"]),
+            "equipment_serial_number": _clean(selected.iloc[0]["equipment_serial_number"]) if not selected.empty else "",
+        },
+        "row_count": len(selected),
+        "totals": _material_totals(selected),
+        "data_quality": {
+            "missing_unit_id_count": int(selected["unit_id"].eq("").sum()),
+            "unmatched_unit_reference_count": int((selected["unit_id"].ne("") & selected["unit_name"].eq("")).sum()),
+            "unmatched_part_reference_count": int(selected["part_code"].eq("").sum()),
+            "asset_work_order_mismatch_count": int(selected["asset_mismatch"].sum()),
+        },
+        "materials": details,
+    }
+
+
+def top_forecast_materials_by_equipment(
+    equipment: str,
+    start_date: str,
+    end_date: str,
+    limit: int = 10,
+    *,
+    config: DataConfig | None = None,
+) -> dict[str, object]:
+    """Rank planned standard-forecast quantities by part for work orders in an inclusive Jalali date range."""
+    if not str(equipment).strip():
+        raise ValueError("equipment must be a non-empty TagNo or serial number")
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer from 1 to 100")
+    start = _jalali_date(start_date)
+    end = _jalali_date(end_date)
+    date_pattern = re.compile(r"^(\d{4})/(\d{2})/(\d{2})$")
+    start_match = date_pattern.fullmatch(start)
+    end_match = date_pattern.fullmatch(end)
+    if not start_match or not end_match:
+        raise ValueError("start_date and end_date must be Jalali dates in YYYY/MM/DD format")
+    if start > end:
+        raise ValueError("start_date must be less than or equal to end_date")
+
+    settings = _config(config)
+    resolved, orders, assets, _plans, unmatched = _work_order_material_context(settings)
+    calendar = read_excel(settings.calendar_file)
+    _require_columns(calendar, {"JalaliDate"}, settings.calendar_file)
+    calendar_dates = calendar["JalaliDate"].map(_jalali_date)
+    valid_dates = set(calendar_dates[calendar_dates.str.fullmatch(date_pattern)])
+    if start not in valid_dates or end not in valid_dates:
+        raise ValueError("Date range endpoints must exist in the Jalali calendar")
+    selected_dates = {value for value in valid_dates if start <= value <= end}
+    if not selected_dates:
+        raise ValueError("Calendar has no dates in the requested Jalali range")
+    asset, family_codes = _resolve_asset_family_codes(assets, equipment)
+    order_dates = orders["تاریخ گزارش"].map(_jalali_date)
+    order_mask = (
+        orders["کد دستگاه"].map(_clean).isin(family_codes)
+        & order_dates.isin(selected_dates)
+    )
+    selected_orders = orders.loc[order_mask].copy()
+    if selected_orders["WorkOrderID"].map(_clean).eq("").any():
+        raise ValueError("Selected work orders contain blank WorkOrderID values")
+    selected_orders = selected_orders.drop_duplicates(subset=["WorkOrderID"], keep="first")
+    selected_ids = set(selected_orders["WorkOrderID"].map(_clean))
+    selected_plan_rows = resolved[resolved["work_order_id"].isin(selected_ids)].copy()
+    selected = selected_plan_rows[selected_plan_rows["standard_forecast_quantity"].notna()].copy()
+    grouped: list[dict[str, object]] = []
+    for (part_id, unit_id), group in selected.groupby(["part_id", "unit_id"], sort=False, dropna=False):
+        first = group.iloc[0]
+        planned_total = float(group["planned_quantity"].dropna().sum()) if group["planned_quantity"].notna().any() else None
+        standard_total = float(group["standard_forecast_quantity"].sum())
+        grouped.append({
+            "part_id": part_id,
+            "part_code": first["part_code"],
+            "part_description": first["part_description"],
+            "unit_id": first["unit_id"],
+            "unit_name": first["unit_name"],
+            "standard_forecast_quantity": standard_total,
+            "planned_quantity": planned_total,
+            "planned_minus_standard_quantity": planned_total - standard_total if planned_total is not None else None,
+            "installed_quantity": float(group["installed_quantity"].dropna().sum()) if group["installed_quantity"].notna().any() else None,
+            "plan_row_count": int(len(group)),
+            "work_order_count": int(group["work_order_id"].nunique()),
+        })
+    grouped.sort(key=lambda row: (-float(row["standard_forecast_quantity"]), str(row["part_code"]).casefold(), str(row["part_id"])))
+    return {
+        "equipment": {
+            "query": equipment.strip(),
+            "serial_number": _clean(asset["سریال نامبر"]),
+            "tag_number": _clean(asset["TagNo"]),
+            "name": _clean(asset["نام دستگاه"]),
+            "family_asset_count": len(family_codes),
+        },
+        "date_range": {"jalali_start": min(selected_dates), "jalali_end": max(selected_dates), "basis": "تاریخ گزارش دستورکار"},
+        "matched_work_order_count": len(selected_ids),
+        "plan_row_count": len(selected_plan_rows),
+        "missing_standard_forecast_row_count": int(
+            selected_plan_rows["standard_forecast_quantity"].isna().sum()
+        ),
+        "data_quality": {
+            **{key: int(value) for key, value in unmatched.iloc[0].to_dict().items()},
+            "missing_unit_id_count": int(selected_plan_rows["unit_id"].eq("").sum()),
+            "unmatched_unit_reference_count": int((selected_plan_rows["unit_id"].ne("") & selected_plan_rows["unit_name"].eq("")).sum()),
+            "unmatched_part_reference_count": int(selected_plan_rows["part_code"].eq("").sum()),
+            "unmatched_work_order_reference_count": int((~selected_plan_rows["work_order_id"].isin(set(orders["WorkOrderID"].map(_clean)))).sum()),
+            "unmatched_asset_reference_count": int(selected_plan_rows["equipment_serial_number"].eq("").sum()),
+            "asset_work_order_mismatch_count": int(selected_plan_rows["asset_mismatch"].sum()),
+        },
+        "ranking_basis": "sum(StandardForecastQty) grouped by part across material-plan rows",
+        "ranking_unit_note": "Quantities are summed by part ID as stored; verify unit consistency before interpreting cross-part magnitudes.",
+        "materials": grouped[:limit],
+    }
+
+
+def top_forecast_materials_by_area(
+    area_name: str,
+    start_date: str,
+    end_date: str,
+    limit: int = 5,
+    *,
+    config: DataConfig | None = None,
+) -> dict[str, object]:
+    """Rank planned standard-forecast quantities for work orders in a named factory area."""
+    if not str(area_name).strip():
+        raise ValueError("area_name must be non-empty")
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer from 1 to 100")
+    start = _jalali_date(start_date)
+    end = _jalali_date(end_date)
+    date_pattern = re.compile(r"^(\d{4})/(\d{2})/(\d{2})$")
+    if not date_pattern.fullmatch(start) or not date_pattern.fullmatch(end):
+        raise ValueError("start_date and end_date must be Jalali dates in YYYY/MM/DD format")
+    if start > end:
+        raise ValueError("start_date must be less than or equal to end_date")
+
+    settings = _config(config)
+    resolved, orders, assets, _plans, unmatched = _work_order_material_context(settings)
+    locations = read_excel(settings.locations_file)
+    _require_columns(locations, {"محل استقرار", "LocationName"}, settings.locations_file)
+    area_rows = locations[locations["LocationName"].map(_clean).str.casefold().eq(area_name.strip().casefold())]
+    if area_rows.empty:
+        raise ValueError(f"Factory area not found: {area_name}")
+    location_ids = set(area_rows["محل استقرار"].map(_clean))
+    direct_codes = set(assets.loc[assets["محل استقرار"].map(_clean).isin(location_ids), "کد دستگاه"].map(_clean))
+    parent_by_code = {_clean(row["کد دستگاه"]): _clean(row["دستگاه والد"]) for _, row in assets.iterrows()}
+    family_codes = set(direct_codes)
+    changed = True
+    while changed:
+        descendants = {code for code, parent in parent_by_code.items() if parent in family_codes}
+        new_codes = descendants - family_codes
+        changed = bool(new_codes)
+        family_codes.update(new_codes)
+    if not family_codes:
+        raise ValueError(f"No assets are linked to factory area: {area_name}")
+
+    calendar = read_excel(settings.calendar_file)
+    _require_columns(calendar, {"JalaliDate"}, settings.calendar_file)
+    calendar_dates = calendar["JalaliDate"].map(_jalali_date)
+    valid_dates = set(calendar_dates[calendar_dates.str.fullmatch(date_pattern)])
+    if start not in valid_dates or end not in valid_dates:
+        raise ValueError("Date range endpoints must exist in the Jalali calendar")
+    selected_dates = {value for value in valid_dates if start <= value <= end}
+    order_dates = orders["تاریخ گزارش"].map(_jalali_date)
+    selected_orders = orders.loc[
+        orders["کد دستگاه"].map(_clean).isin(family_codes) & order_dates.isin(selected_dates)
+    ].copy()
+    if selected_orders["WorkOrderID"].map(_clean).eq("").any():
+        raise ValueError("Selected work orders contain blank WorkOrderID values")
+    selected_orders = selected_orders.drop_duplicates(subset=["WorkOrderID"], keep="first")
+    selected_ids = set(selected_orders["WorkOrderID"].map(_clean))
+    selected_plan_rows = resolved[resolved["work_order_id"].isin(selected_ids)].copy()
+    selected = selected_plan_rows[selected_plan_rows["standard_forecast_quantity"].notna()].copy()
+
+    grouped: list[dict[str, object]] = []
+    for (part_id, unit_id), group in selected.groupby(["part_id", "unit_id"], sort=False, dropna=False):
+        first = group.iloc[0]
+        planned_total = float(group["planned_quantity"].dropna().sum()) if group["planned_quantity"].notna().any() else None
+        standard_total = float(group["standard_forecast_quantity"].sum())
+        grouped.append({
+            "part_id": part_id,
+            "part_code": first["part_code"],
+            "part_description": first["part_description"],
+            "unit_id": unit_id,
+            "unit_name": first["unit_name"],
+            "standard_forecast_quantity": standard_total,
+            "planned_quantity": planned_total,
+            "planned_minus_standard_quantity": planned_total - standard_total if planned_total is not None else None,
+            "installed_quantity": float(group["installed_quantity"].dropna().sum()) if group["installed_quantity"].notna().any() else None,
+            "plan_row_count": int(len(group)),
+            "work_order_count": int(group["work_order_id"].nunique()),
+        })
+    grouped.sort(key=lambda row: (-float(row["standard_forecast_quantity"]), str(row["part_code"]).casefold(), str(row["part_id"])))
+    area_locations = [
+        {"location_id": _clean(row["محل استقرار"]), "area_name": _clean(row["LocationName"])}
+        for _, row in area_rows.iterrows()
+    ]
+    return {
+        "area": area_name,
+        "matched_locations": area_locations,
+        "date_range": {"jalali_start": min(selected_dates), "jalali_end": max(selected_dates), "basis": "تاریخ گزارش دستورکار"},
+        "matched_work_order_count": len(selected_ids),
+        "plan_row_count": len(selected_plan_rows),
+        "missing_standard_forecast_row_count": int(selected_plan_rows["standard_forecast_quantity"].isna().sum()),
+        "data_quality": {
+            **{key: int(value) for key, value in unmatched.iloc[0].to_dict().items()},
+            "missing_unit_id_count": int(selected_plan_rows["unit_id"].eq("").sum()),
+            "unmatched_unit_reference_count": int((selected_plan_rows["unit_id"].ne("") & selected_plan_rows["unit_name"].eq("")).sum()),
+            "unmatched_part_reference_count": int(selected_plan_rows["part_code"].eq("").sum()),
+            "unmatched_work_order_reference_count": int((~selected_plan_rows["work_order_id"].isin(set(orders["WorkOrderID"].map(_clean)))).sum()),
+            "unmatched_asset_reference_count": int(selected_plan_rows["equipment_serial_number"].eq("").sum()),
+            "asset_work_order_mismatch_count": int(selected_plan_rows["asset_mismatch"].sum()),
+        },
+        "ranking_basis": "sum(StandardForecastQty) grouped by part across material-plan rows",
+        "ranking_unit_note": "Quantities are summed by part and UnitID; different units are not combined.",
+        "materials": grouped[:limit],
+    }

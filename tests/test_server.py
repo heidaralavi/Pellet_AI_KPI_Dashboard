@@ -317,6 +317,159 @@ def test_calculate_mttr_requires_exactly_one_scope() -> None:
         analysis.calculate_mttr(1404, "01", "12", equipment="EQ01", area_name="Area A")
 
 
+def test_work_order_material_plan_compares_forecast_with_standard_and_resolves_part_and_unit(
+    tmp_path: Path,
+) -> None:
+    assets = tmp_path / "assets.xlsx"
+    orders = tmp_path / "orders.xlsx"
+    parts = tmp_path / "parts.xlsx"
+    units = tmp_path / "units.xlsx"
+    plans = tmp_path / "plans.xlsx"
+    _table_workbook(assets, ["کد دستگاه", "TagNo", "سریال نامبر", "نام دستگاه", "دستگاه والد"], [["asset-1", "EQ-1", "EQ-1", "تجهیز", None]])
+    _table_workbook(orders, ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "تاریخ گزارش"], [["wo-1", "12345", "asset-1", "1404/01/01"], ["wo-2", "12346", "asset-1", "1404/01/02"]])
+    # The first and second catalog headers are intentionally duplicates: their
+    # positional roles are internal join key, then user-facing part code.
+    _table_workbook(parts, ["کد قطعه", "کد قطعه", "شرح قطعه"], [["part-id-1", "P-100", "فیلتر"], ["part-id-2", "P-200", "روغن"]])
+    _table_workbook(units, ["UnitID", "UnitName"], [["unit-1", "عدد"], ["unit-2", "لیتر"]])
+    _table_workbook(
+        plans,
+        ["WorkOrderMaterialPlanID", "WorkOrderID", "کد دستگاه", "کد قطعه", "UnitID", "WorkOrderPartQty", "StandardForecastQty", "تعداد نصبی قطعه"],
+        [
+            ["plan-1", "wo-1", "asset-1", "part-id-1", "unit-1", 8, 5, None],
+            ["plan-2", "wo-1", "asset-1", "part-id-2", "unit-2", 4, 4, 0],
+            ["plan-3", "wo-2", "asset-1", "part-id-1", "unit-1", 10, 7, None],
+            ["plan-4", "wo-2", "asset-1", "part-id-2", "unit-2", 3, None, None],
+        ],
+    )
+    config = DataConfig(
+        assets, orders, tmp_path / "components.xlsx", tmp_path / "calendar.xlsx",
+        tmp_path / "locations.xlsx", tmp_path / "statuses.xlsx", tmp_path / "types.xlsx",
+        parts, units, plans,
+    )
+
+    result = analysis.summarize_work_order_material_plan("12345", config=config)
+
+    assert result["work_order"]["work_order_id"] == "wo-1"
+    assert result["work_order"]["equipment_asset_code"] == "asset-1"
+    assert result["work_order"]["equipment_serial_number"] == "EQ-1"
+    assert result["row_count"] == 2
+    assert [row["part_code"] for row in result["materials"]] == ["P-100", "P-200"]
+    assert result["materials"][0]["part_description"] == "فیلتر"
+    assert result["materials"][0]["unit_name"] == "عدد"
+    assert result["materials"][0]["planned_quantity"] == 8
+    assert result["materials"][0]["standard_forecast_quantity"] == 5
+    assert result["materials"][0]["planned_minus_standard_quantity"] == 3
+    assert result["materials"][1]["planned_minus_standard_quantity"] == 0
+
+
+def test_top_forecast_materials_uses_inclusive_jalali_dates_and_keeps_blank_separate(
+    tmp_path: Path,
+) -> None:
+    assets = tmp_path / "assets.xlsx"
+    orders = tmp_path / "orders.xlsx"
+    parts = tmp_path / "parts.xlsx"
+    units = tmp_path / "units.xlsx"
+    plans = tmp_path / "plans.xlsx"
+    calendar = tmp_path / "calendar.xlsx"
+    _table_workbook(assets, ["کد دستگاه", "TagNo", "سریال نامبر", "نام دستگاه", "دستگاه والد"], [["asset-1", "EQ-1", "EQ-1", "تجهیز", None]])
+    _table_workbook(orders, ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "تاریخ گزارش"], [["wo-before", "1", "asset-1", "1404/10/30"], ["wo-start", "2", "asset-1", "1404/11/01"], ["wo-end", "3", "asset-1", "1405/05/25"], ["wo-after", "4", "asset-1", "1405/05/26"]])
+    _table_workbook(parts, ["کد قطعه", "کد قطعه", "شرح قطعه"], [["part-1", "P-1", "قطعه یک"], ["part-2", "P-2", "قطعه دو"], ["part-3", "P-3", "قطعه سه"]])
+    _table_workbook(units, ["UnitID", "UnitName"], [["unit-1", "عدد"]])
+    _table_workbook(
+        plans,
+        ["WorkOrderMaterialPlanID", "WorkOrderID", "کد دستگاه", "کد قطعه", "UnitID", "WorkOrderPartQty", "StandardForecastQty", "تعداد نصبی قطعه"],
+        [
+            ["before", "wo-before", "asset-1", "part-1", "unit-1", 100, 100, None],
+            ["start", "wo-start", "asset-1", "part-1", "unit-1", 2, 2, None],
+            ["top-1", "wo-start", "asset-1", "part-2", "unit-1", 0, 10, None],
+            ["top-2", "wo-end", "asset-1", "part-2", "unit-1", 1, 5, None],
+            ["missing", "wo-end", "asset-1", "part-3", "unit-1", 7, None, None],
+            ["after", "wo-after", "asset-1", "part-3", "unit-1", 100, 100, None],
+        ],
+    )
+    _table_workbook(
+        calendar,
+        ["JalaliDate", "GregorianDate"],
+        [["1404/10/30", "2026-01-20"], ["1404/11/01", "2026-01-21"], ["1405/05/25", "2026-08-16"], ["1405/05/26", "2026-08-17"]],
+    )
+    config = DataConfig(
+        assets, orders, tmp_path / "components.xlsx", calendar, tmp_path / "locations.xlsx",
+        tmp_path / "statuses.xlsx", tmp_path / "types.xlsx", parts, units, plans,
+    )
+
+    result = analysis.top_forecast_materials_by_equipment(
+        "EQ-1", "1404/11/01", "1405/05/25", limit=2, config=config,
+    )
+
+    assert result["date_range"] == {"jalali_start": "1404/11/01", "jalali_end": "1405/05/25", "basis": "تاریخ گزارش دستورکار"}
+    assert result["matched_work_order_count"] == 2
+    assert result["plan_row_count"] == 4
+    assert result["missing_standard_forecast_row_count"] == 1
+    assert [item["part_code"] for item in result["materials"]] == ["P-2", "P-1"]
+    assert [item["standard_forecast_quantity"] for item in result["materials"]] == [15.0, 2.0]
+
+
+def test_material_plan_tools_are_registered() -> None:
+    import asyncio
+
+    detail_tool = asyncio.run(server.mcp.get_tool("summarize_work_order_material_plan"))
+    top_tool = asyncio.run(server.mcp.get_tool("top_forecast_materials_by_equipment"))
+
+    assert detail_tool is not None
+    assert top_tool is not None
+
+
+def test_area_forecast_material_tool_is_registered() -> None:
+    import asyncio
+
+    tool = asyncio.run(server.mcp.get_tool("top_forecast_materials_by_area"))
+
+    assert tool is not None
+
+
+def test_top_forecast_materials_by_area_ranks_material_plan_for_matching_area(tmp_path: Path) -> None:
+    import asyncio
+
+    assets = tmp_path / "assets.xlsx"
+    orders = tmp_path / "orders.xlsx"
+    locations = tmp_path / "locations.xlsx"
+    parts = tmp_path / "parts.xlsx"
+    units = tmp_path / "units.xlsx"
+    plans = tmp_path / "plans.xlsx"
+    calendar = tmp_path / "calendar.xlsx"
+    _table_workbook(
+        assets,
+        ["کد دستگاه", "TagNo", "سریال نامبر", "نام دستگاه", "دستگاه والد", "محل استقرار"],
+        [["asset-1", "EQ-1", "EQ-1", "تجهیز", None, "loc-mix"], ["child-1", "EQ-1", "EQ-1.P1", "جزء", "asset-1", "loc-mix"]],
+    )
+    _table_workbook(locations, ["محل استقرار", "LocationName"], [["loc-mix", "Mixing"], ["loc-other", "Other"]])
+    _table_workbook(
+        orders,
+        ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "تاریخ گزارش"],
+        [["wo-in", "1", "child-1", "1404/06/02"], ["wo-out", "2", "child-1", "1404/07/01"], ["wo-other", "3", "other", "1404/06/02"]],
+    )
+    _table_workbook(parts, ["کد قطعه", "کد قطعه", "شرح قطعه"], [["part-a", "A", "الف"], ["part-b", "B", "ب"]])
+    _table_workbook(units, ["UnitID", "UnitName"], [["unit-each", "عدد"]])
+    _table_workbook(
+        plans,
+        ["WorkOrderMaterialPlanID", "WorkOrderID", "کد دستگاه", "کد قطعه", "UnitID", "WorkOrderPartQty", "StandardForecastQty", "تعداد نصبی قطعه"],
+        [["p1", "wo-in", "child-1", "part-a", "unit-each", 3, 3, None], ["p2", "wo-in", "child-1", "part-b", "unit-each", 5, 5, None], ["p3", "wo-out", "child-1", "part-a", "unit-each", 100, 100, None], ["p4", "wo-other", "other", "part-b", "unit-each", 200, 200, None]],
+    )
+    _table_workbook(calendar, ["JalaliDate", "GregorianDate"], [["1404/06/01", "2025-08-23"], ["1404/06/02", "2025-08-24"], ["1404/06/30", "2025-09-21"], ["1404/07/01", "2025-09-23"]])
+    config = DataConfig(
+        assets, orders, tmp_path / "components.xlsx", calendar, locations,
+        tmp_path / "statuses.xlsx", tmp_path / "types.xlsx", parts, units, plans,
+    )
+
+    result = analysis.top_forecast_materials_by_area("Mixing", "1404/06/01", "1404/06/30", limit=1, config=config)
+
+    assert result["matched_work_order_count"] == 1
+    assert result["plan_row_count"] == 2
+    assert result["materials"][0]["part_code"] == "B"
+    assert result["materials"][0]["standard_forecast_quantity"] == 5
+    assert asyncio.run(server.mcp.get_tool("top_forecast_materials_by_area")) is not None
+
+
 def test_mttr_tool_is_registered() -> None:
     import asyncio
 

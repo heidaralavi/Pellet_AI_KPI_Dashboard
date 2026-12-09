@@ -212,3 +212,33 @@ def test_equipment_analysis_rejects_path_like_identifier() -> None:
     )
 
     assert response.status_code in {404, 422}
+
+
+def test_material_plan_api_routes_delegate_to_domain_services(monkeypatch) -> None:
+    monkeypatch.setattr(analysis, "summarize_work_order_material_plan", lambda work_order, **kwargs: {"work_order": work_order})
+    monkeypatch.setattr(analysis, "top_forecast_materials_by_equipment", lambda *args, **kwargs: {"args": args})
+
+    detail = client.get("/api/work-orders/12345/material-plan")
+    top = client.get(
+        "/api/equipment/EQ01/top-forecast-materials",
+        params={"start_date": "1404/11/01", "end_date": "1405/05/25"},
+    )
+
+    assert detail.status_code == 200
+    assert detail.json() == {"work_order": "12345"}
+    assert api.data_service is server.analysis
+    assert top.status_code == 200
+    assert top.json()["args"] == ["EQ01", "1404/11/01", "1405/05/25", 10]
+
+
+def test_area_forecast_api_delegates_to_domain_service(monkeypatch) -> None:
+    monkeypatch.setattr(analysis, "top_forecast_materials_by_area", lambda *args, **kwargs: {"args": args})
+
+    response = client.get(
+        "/api/areas/Mixing/top-forecast-materials",
+        params={"start_date": "1404/06/01", "end_date": "1404/06/30"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["args"] == ["Mixing", "1404/06/01", "1404/06/30", 5]
+    assert api.data_service is server.analysis

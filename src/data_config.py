@@ -20,6 +20,9 @@ class DataConfig:
     locations_file: Path
     work_order_statuses_file: Path
     work_order_types_file: Path
+    parts_file: Path = DATA_DIR / "AI_06_Parts.xlsx"
+    units_file: Path = DATA_DIR / "AI_07_Units.xlsx"
+    work_order_material_plan_file: Path = DATA_DIR / "AI_11_WorkOrderMaterialPlan.xlsx"
 
     @classmethod
     def from_environment(cls) -> DataConfig:
@@ -32,6 +35,9 @@ class DataConfig:
             locations_file=_path("PELLETPULSE_LOCATIONS_FILE", "AI_18_Locations.xlsx"),
             work_order_statuses_file=_path("PELLETPULSE_WORK_ORDER_STATUSES_FILE", "AI_04_WorkOrderStatuses.xlsx"),
             work_order_types_file=_path("PELLETPULSE_WORK_ORDER_TYPES_FILE", "AI_03_WorkOrderTypes.xlsx"),
+            parts_file=_path("PELLETPULSE_PARTS_FILE", "AI_06_Parts.xlsx"),
+            units_file=_path("PELLETPULSE_UNITS_FILE", "AI_07_Units.xlsx"),
+            work_order_material_plan_file=_path("PELLETPULSE_WORK_ORDER_MATERIAL_PLAN_FILE", "AI_11_WorkOrderMaterialPlan.xlsx"),
         )
 
 
