@@ -362,6 +362,35 @@ def test_work_order_material_plan_compares_forecast_with_standard_and_resolves_p
     assert result["materials"][1]["planned_minus_standard_quantity"] == 0
 
 
+def test_work_order_material_plan_excludes_rows_with_asset_mismatch_from_totals(tmp_path: Path) -> None:
+    assets = tmp_path / "assets.xlsx"
+    orders = tmp_path / "orders.xlsx"
+    parts = tmp_path / "parts.xlsx"
+    units = tmp_path / "units.xlsx"
+    plans = tmp_path / "plans.xlsx"
+    _table_workbook(assets, ["کد دستگاه", "TagNo", "سریال نامبر", "نام دستگاه", "دستگاه والد"], [["asset-1", "EQ-1", "EQ-1", "تجهیز", None], ["asset-2", "EQ-2", "EQ-2", "تجهیز دوم", None]])
+    _table_workbook(orders, ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "تاریخ گزارش"], [["wo-1", "12345", "asset-1", "1404/01/01"]])
+    _table_workbook(parts, ["کد قطعه", "کد قطعه", "شرح قطعه"], [["part-1", "P-1", "قطعه یک"]])
+    _table_workbook(units, ["UnitID", "UnitName"], [["unit-1", "عدد"]])
+    _table_workbook(
+        plans,
+        ["WorkOrderMaterialPlanID", "WorkOrderID", "کد دستگاه", "کد قطعه", "UnitID", "WorkOrderPartQty", "StandardForecastQty", "تعداد نصبی قطعه"],
+        [["valid", "wo-1", "asset-1", "part-1", "unit-1", 3, 3, None], ["mismatch", "wo-1", "asset-2", "part-1", "unit-1", 100, 100, None]],
+    )
+    config = DataConfig(
+        assets, orders, tmp_path / "components.xlsx", tmp_path / "calendar.xlsx",
+        tmp_path / "locations.xlsx", tmp_path / "statuses.xlsx", tmp_path / "types.xlsx",
+        parts, units, plans,
+    )
+
+    result = analysis.summarize_work_order_material_plan("12345", config=config)
+
+    assert result["row_count"] == 1
+    assert result["totals"]["planned_quantity"] == 3
+    assert result["totals"]["standard_forecast_quantity"] == 3
+    assert result["data_quality"]["asset_work_order_mismatch_count"] == 1
+
+
 def test_top_forecast_materials_uses_inclusive_jalali_dates_and_keeps_blank_separate(
     tmp_path: Path,
 ) -> None:

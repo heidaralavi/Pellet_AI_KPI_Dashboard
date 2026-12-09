@@ -759,7 +759,8 @@ def summarize_work_order_material_plan(
     if order_matches["WorkOrderID"].map(_clean).nunique() != 1:
         raise ValueError(f"Work-order number or ID is ambiguous: {work_order}")
     order = order_matches.iloc[0]
-    selected = resolved[resolved["work_order_id"].eq(_clean(order["WorkOrderID"]))]
+    selected_all = resolved[resolved["work_order_id"].eq(_clean(order["WorkOrderID"]))]
+    selected = selected_all[~selected_all["asset_mismatch"]].copy()
     details = selected.drop(columns=["asset_mismatch"]).where(pd.notna(selected), None).to_dict(orient="records")
     for detail in details:
         detail["planned_minus_standard_quantity"] = (
@@ -780,7 +781,7 @@ def summarize_work_order_material_plan(
             "missing_unit_id_count": int(selected["unit_id"].eq("").sum()),
             "unmatched_unit_reference_count": int((selected["unit_id"].ne("") & selected["unit_name"].eq("")).sum()),
             "unmatched_part_reference_count": int(selected["part_code"].eq("").sum()),
-            "asset_work_order_mismatch_count": int(selected["asset_mismatch"].sum()),
+            "asset_work_order_mismatch_count": int(selected_all["asset_mismatch"].sum()),
         },
         "materials": details,
     }
