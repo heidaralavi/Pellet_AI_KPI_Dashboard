@@ -111,6 +111,12 @@ def summarize_work_order_material_plan(work_order: str) -> dict[str, object]:
     return analysis.summarize_work_order_material_plan(work_order, config=DEFAULT_DATA_CONFIG)
 
 
+@mcp.tool(name="summarize_equipment_work_order_materials", description="List work orders in a Jalali date range for an equipment, including planned, standard forecast and actual warehouse issued quantities by part and unit. Returns are not subtracted.")
+def summarize_equipment_work_order_materials(equipment: str, start_date: str, end_date: str) -> dict[str, object]:
+    """Report equipment work orders and planned/standard/issued material quantities."""
+    return analysis.summarize_work_order_materials_by_equipment(equipment, start_date, end_date, config=DEFAULT_DATA_CONFIG)
+
+
 @mcp.tool(
     name="top_forecast_materials_by_equipment",
     description=(
@@ -150,6 +156,24 @@ def top_forecast_materials_by_area(
     return analysis.top_forecast_materials_by_area(
         area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG
     )
+
+
+@mcp.tool(name="top_issued_materials_by_area", description="Rank materials by actual IssuedQty delivered for work orders in an area and Jalali date range; returns are not subtracted and units remain separate.")
+def top_issued_materials_by_area(area_name: str, start_date: str, end_date: str, limit: int = 5) -> dict[str, object]:
+    """Rank actual issued materials for an area."""
+    return analysis.top_issued_materials_by_area(area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
+
+
+@mcp.tool(name="compare_area_forecast_and_issued_materials", description="Compare top planned StandardForecastQty parts with top warehouse IssuedQty parts in an area and Jalali date range; units stay separate and returns are not subtracted.")
+def compare_area_forecast_and_issued_materials(area_name: str, start_date: str, end_date: str, limit: int = 5) -> dict[str, object]:
+    """Compare forecast and warehouse issues for an area."""
+    return analysis.compare_forecast_and_issued_materials_by_area(area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
+
+
+@mcp.tool(name="top_factory_materials_by_area", description="Find the top materials factory-wide by actual issued quantity in a Jalali date range and break each material down by factory area. Units are kept separate.")
+def top_factory_materials_by_area(start_date: str, end_date: str, limit: int = 10) -> dict[str, object]:
+    """Rank factory-wide issued materials and report area breakdown."""
+    return analysis.top_materials_by_area_for_factory(start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
 
 
 _require_columns = analysis._require_columns

@@ -125,6 +125,20 @@ def work_order_material_plan(work_order: str) -> dict[str, object]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/api/equipment/{serial_number}/work-order-materials")
+def equipment_work_order_materials(
+    serial_number: str,
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+) -> dict[str, object]:
+    try:
+        return data_service.summarize_work_order_materials_by_equipment(serial_number, start_date, end_date, config=DEFAULT_DATA_CONFIG)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/equipment/{serial_number}/top-forecast-materials")
 def top_forecast_materials(
     serial_number: str,
@@ -157,6 +171,64 @@ def top_forecast_materials_area(
         return data_service.top_forecast_materials_by_area(
             area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG
         )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/areas/{area_name}/top-issued-materials")
+def top_issued_materials_area(
+    area_name: str,
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    limit: int = Query(default=5, ge=1, le=100),
+) -> dict[str, object]:
+    try:
+        return data_service.top_issued_materials_by_area(area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/materials/top-by-area")
+def top_factory_materials_by_area(
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    limit: int = Query(default=10, ge=1, le=100),
+) -> dict[str, object]:
+    try:
+        return data_service.top_materials_by_area_for_factory(start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/areas/{area_name}/material-comparison")
+def area_material_comparison(
+    area_name: str,
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    limit: int = Query(default=5, ge=1, le=100),
+) -> dict[str, object]:
+    try:
+        return data_service.compare_forecast_and_issued_materials_by_area(area_name, start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/materials/top-by-area-breakdown")
+def factory_material_area_breakdown(
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    limit: int = Query(default=10, ge=1, le=100),
+) -> dict[str, object]:
+    try:
+        return data_service.top_materials_by_area_for_factory(start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
