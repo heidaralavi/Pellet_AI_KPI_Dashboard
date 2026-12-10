@@ -235,7 +235,7 @@ def factory_material_area_breakdown(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.get("/api/work-orders/{work_order}/consumption")
+@app.get("/api/work-orders/{work_order}/consumption", include_in_schema=False)
 def work_order_consumption(work_order: str) -> dict[str, object]:
     """Return planned, standard-forecast and issued quantities for one work order."""
     try:
@@ -289,16 +289,6 @@ def consumption_report(
             limit=limit,
             config=DEFAULT_DATA_CONFIG,
         )
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@app.get("/api/work-orders/{work_order}/consumption")
-def work_order_consumption_report(work_order: str) -> dict[str, object]:
-    try:
-        return data_service.summarize_work_order_material_plan(work_order, config=DEFAULT_DATA_CONFIG)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:

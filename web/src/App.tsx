@@ -66,8 +66,9 @@ function App() {
       .then(([areaResult, equipmentResult, yearResult]) => {
         const uniqueAreas = [...new Set(areaResult.areas)]
         setAreas(uniqueAreas)
-        setEquipment(equipmentResult.equipment)
-        setAreaAssetCounts(Object.fromEntries(uniqueAreas.map((area) => [area, equipmentResult.equipment.filter((item) => item.area_name === area).length])))
+        const sortedEquipment = equipmentResult.equipment.toSorted((left, right) => left.serial_number.localeCompare(right.serial_number, undefined, { numeric: true, sensitivity: 'base' }))
+        setEquipment(sortedEquipment)
+        setAreaAssetCounts(Object.fromEntries(uniqueAreas.map((area) => [area, sortedEquipment.filter((item) => item.area_name === area).length])))
         setAvailableYears(yearResult.years)
         setYear(yearResult.years.includes(currentYear) ? currentYear : yearResult.years.at(-1) ?? currentYear)
         setError('')
@@ -146,7 +147,6 @@ function App() {
     const params = new URLSearchParams({ scope: consumptionLevel, start_date: asciiDigits(consumptionStart), end_date: asciiDigits(consumptionEnd), limit: '10' })
     if (consumptionLevel === 'area') params.set('area_name', consumptionArea)
     if (consumptionLevel === 'equipment') params.set('equipment', consumptionEquipment)
-    if (consumptionLevel === 'equipment') params.set('equipment_query', consumptionEquipmentInput)
     if (consumptionLevel === 'work_order') params.set('work_order', consumptionWorkOrder)
     if (consumptionLevel === 'work_order') params.set('equipment', consumptionWorkOrderEquipment)
     let cancelled = false
@@ -156,7 +156,7 @@ function App() {
       .catch((reason: Error) => { if (!cancelled) { setConsumption(null); setConsumptionError(reason.message) } })
       .finally(() => { if (!cancelled) setConsumptionLoading(false) })
     return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [filtersLoaded, tab, consumptionLevel, consumptionStart, consumptionEnd, consumptionArea, consumptionEquipment, consumptionEquipmentInput, consumptionWorkOrder, consumptionWorkOrderEquipment, validConsumptionRange])
+  }, [filtersLoaded, tab, consumptionLevel, consumptionStart, consumptionEnd, consumptionArea, consumptionEquipment, consumptionWorkOrder, consumptionWorkOrderEquipment, validConsumptionRange])
 
   const maxMonthly = useMemo(() => Math.max(1, ...(analysis?.mttr.monthly_trend.map((item) => item.mttr_hours ?? 0) ?? [])), [analysis])
   const selectedAsset = equipment.find((item) => item.serial_number === selectedEquipment)
@@ -252,7 +252,7 @@ function ConsumptionView(props: ConsumptionViewProps) {
       <label>تا تاریخ<input type="text" inputMode="numeric" dir="ltr" value={endDate} onChange={(event) => props.onEndDate(event.target.value)} /></label>
       <label>سطح گزارش<select value={level} onChange={(event) => props.onLevel(event.target.value as ConsumptionLevel)}><option value="factory">کارخانه</option><option value="area">ناحیه</option><option value="equipment">تجهیز</option><option value="work_order">دستورکار</option></select></label>
       {level === 'area' && <label>ناحیه<select value={area} onChange={(event) => props.onArea(event.target.value)}><option value="">انتخاب ناحیه</option>{areas.filter((name, index) => areas.indexOf(name) === index && equipment.some((item) => item.area_name === name)).map((item) => <option key={item} value={item}>{item}</option>)}</select></label>}
-      {level === 'equipment' && <label>کد تجهیز<input type="text" dir="ltr" list="consumption-equipment-options" value={props.equipmentInput} onChange={(event) => { const value = event.target.value; props.onEquipmentInput(value); const match = equipment.find((item) => item.serial_number.toLowerCase() === value.trim().toLowerCase()); if (match) props.onEquipment(match.serial_number) }} placeholder="مثلاً 0710FN01" /><datalist id="consumption-equipment-options">{equipment.filter((item, index) => equipment.findIndex((candidate) => candidate.serial_number === item.serial_number) === index).map((item) => <option key={item.serial_number} value={item.serial_number}>{item.name} — {item.area_name}</option>)}</datalist></label>}
+      {level === 'equipment' && <label>کد تجهیز<input type="text" dir="ltr" list="consumption-equipment-options" value={props.equipmentInput} onChange={(event) => { const value = event.target.value; props.onEquipmentInput(value); const match = equipment.find((item) => item.serial_number.toLowerCase() === value.trim().toLowerCase()); props.onEquipment(match?.serial_number ?? '') }} placeholder="مثلاً 0710FN01" /><datalist id="consumption-equipment-options">{equipment.filter((item, index) => equipment.findIndex((candidate) => candidate.serial_number === item.serial_number) === index).map((item) => <option key={item.serial_number} value={item.serial_number}>{item.name} — {item.area_name}</option>)}</datalist></label>}
       {level === 'work_order' && <><label>کد تجهیز<select value={workOrderEquipment} onChange={(event) => props.onWorkOrderEquipment(event.target.value)}><option value="">انتخاب تجهیز</option>{equipment.map((item, index) => equipment.findIndex((candidate) => candidate.serial_number === item.serial_number) === index && <option key={item.serial_number} value={item.serial_number}>{item.serial_number} — {item.name}</option>)}</select></label><label>شمارهٔ دستورکار<select value={workOrder} onChange={(event) => props.onWorkOrder(event.target.value)} disabled={!workOrderEquipment}><option value="">{workOrderEquipment ? 'انتخاب دستورکار' : 'ابتدا تجهیز را انتخاب کنید'}</option>{workOrders.map((item) => <option key={item.work_order_id} value={item.work_order_number}>{item.work_order_number}</option>)}</select></label></>}
     </section>
     {error && <div role="alert" className="error-banner"><span>!</span><div><strong>دریافت گزارش ممکن نشد</strong><p>{error}</p></div></div>}
