@@ -176,6 +176,20 @@ def top_factory_materials_by_area(start_date: str, end_date: str, limit: int = 1
     return analysis.top_materials_by_area_for_factory(start_date, end_date, limit, config=DEFAULT_DATA_CONFIG)
 
 
+@mcp.tool(name="summarize_consumption", description="Return issue/consumption report data at factory, area, equipment or work-order scope for an inclusive Jalali date range. Forecast and plan quantities remain separately labeled; issued quantities use IssuedQty without subtracting returns.")
+def summarize_consumption(scope: str, start_date: str, end_date: str, area_name: str | None = None, equipment: str | None = None, work_order: str | None = None, limit: int = 10) -> dict[str, object]:
+    """Select consumption report scope and return its planned/forecast/issued data."""
+    return analysis.summarize_consumption_scope(scope, start_date, end_date, area_name=area_name, equipment=equipment, work_order=work_order, limit=limit, config=DEFAULT_DATA_CONFIG)
+
+
+@mcp.tool(name="list_work_orders", description="List exact work-order numbers in an inclusive Jalali report-date range. Can be used to select an order before requesting its material report.")
+def list_work_orders(start_date: str, end_date: str, equipment: str | None = None) -> list[dict[str, str]]:
+    """List reportable work orders, optionally scoped to equipment family."""
+    if equipment:
+        return analysis.list_work_orders_for_equipment(equipment, start_date, end_date, config=DEFAULT_DATA_CONFIG)
+    return analysis.list_work_orders(DEFAULT_DATA_CONFIG, start_date, end_date)
+
+
 _require_columns = analysis._require_columns
 _clean = analysis._clean
 _ascii_digits = analysis._ascii_digits

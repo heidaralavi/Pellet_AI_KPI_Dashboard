@@ -6,6 +6,9 @@ type AreaSummary = { work_order_count: number; work_order_types: { work_order_ty
 type Overview = { area_summary: AreaSummary; mttr: Mttr | null }
 type Mttr = { mttr_hours: number | null; work_order_count: number; total_downtime_hours: number; incomplete_downtime_work_order_count: number; by_work_order_type: { work_order_type: 'اصلاحی' | 'اضطراری'; work_order_count: number; total_downtime_hours: number; mttr_hours: number | null; incomplete_downtime_work_order_count: number }[]; monthly_trend: { jalali_month: string; month_name: string; mttr_hours: number | null; work_order_count: number }[] }
 type Analysis = { mttr: Mttr; components: { work_order_count: number; components: { component_id: string; name: string; tag_number: string; work_order_count: number }[]; unmatched_component_reference_count: number } }
+type ConsumptionLevel = 'factory' | 'area' | 'equipment' | 'work_order'
+type ConsumptionRow = { part_id: string; part_code: string; part_description: string; unit_id: string; unit_name: string; quantity?: number | null; standard_forecast_quantity?: number | null; planned_quantity?: number | null; issued_quantity?: number | null }
+type ConsumptionResult = { scope: ConsumptionLevel; area?: string; equipment?: { query: string; name: string }; work_order?: { work_order_number: string }; work_order_count?: number; date_range: { start?: string; end?: string; jalali_start?: string; jalali_end?: string }; materials: ConsumptionRow[] }
 
 const currentYear = 1405
 const months = Array.from({ length: 12 }, (_, index) => `${index + 1}`.padStart(2, '0'))
@@ -35,6 +38,24 @@ function App() {
   const [areaError, setAreaError] = useState('')
   const [equipmentError, setEquipmentError] = useState('')
   const [filtersLoaded, setFiltersLoaded] = useState(false)
+  const [tab, setTab] = useState<'overview' | 'consumption'>('overview')
+  const [consumptionStart, setConsumptionStart] = useState('1405/01/01')
+  const [consumptionEnd, setConsumptionEnd] = useState('1405/02/31')
+  const [consumptionLevel, setConsumptionLevel] = useState<ConsumptionLevel>('factory')
+  const [consumptionArea, setConsumptionArea] = useState('')
+  const [consumptionEquipment, setConsumptionEquipment] = useState('')
+  const [consumptionEquipmentInput, setConsumptionEquipmentInput] = useState('')
+  const [consumptionWorkOrder, setConsumptionWorkOrder] = useState('')
+  const [consumptionWorkOrderEquipment, setConsumptionWorkOrderEquipment] = useState('')
+  const [workOrders, setWorkOrders] = useState<{ work_order_id: string; work_order_number: string }[]>([])
+  const [consumption, setConsumption] = useState<ConsumptionResult | null>(null)
+  const [consumptionError, setConsumptionError] = useState('')
+  const [consumptionLoading, setConsumptionLoading] = useState(false)
+
+  const validConsumptionRange = useMemo(
+    () => /^\d{4}\/\d{2}\/\d{2}$/.test(asciiDigits(consumptionStart)) && /^\d{4}\/\d{2}\/\d{2}$/.test(asciiDigits(consumptionEnd)) && asciiDigits(consumptionStart) <= asciiDigits(consumptionEnd),
+    [consumptionStart, consumptionEnd],
+  )
 
   useEffect(() => {
     Promise.all([
@@ -111,6 +132,32 @@ function App() {
     return () => { cancelled = true }
   }, [filtersLoaded, selectedArea, selectedEquipment, year, startMonth, endMonth])
 
+  useEffect(() => {
+    const params = new URLSearchParams({ start_date: asciiDigits(consumptionStart), end_date: asciiDigits(consumptionEnd) })
+    if (consumptionLevel === 'work_order' && consumptionWorkOrderEquipment) params.set('equipment', consumptionWorkOrderEquipment)
+    api<{ work_orders: { work_order_id: string; work_order_number: string }[] }>(`/api/work-orders?${params}`)
+      .then((result) => setWorkOrders(result.work_orders))
+      .catch(() => setWorkOrders([]))
+  }, [consumptionStart, consumptionEnd, consumptionLevel, consumptionWorkOrderEquipment])
+
+  useEffect(() => {
+    if (!filtersLoaded || tab !== 'consumption' || !validConsumptionRange) return
+    if ((consumptionLevel === 'area' && !consumptionArea) || (consumptionLevel === 'equipment' && !consumptionEquipment) || (consumptionLevel === 'work_order' && (!consumptionWorkOrder || !consumptionWorkOrderEquipment))) return
+    const params = new URLSearchParams({ scope: consumptionLevel, start_date: asciiDigits(consumptionStart), end_date: asciiDigits(consumptionEnd), limit: '10' })
+    if (consumptionLevel === 'area') params.set('area_name', consumptionArea)
+    if (consumptionLevel === 'equipment') params.set('equipment', consumptionEquipment)
+    if (consumptionLevel === 'equipment') params.set('equipment_query', consumptionEquipmentInput)
+    if (consumptionLevel === 'work_order') params.set('work_order', consumptionWorkOrder)
+    if (consumptionLevel === 'work_order') params.set('equipment', consumptionWorkOrderEquipment)
+    let cancelled = false
+    const timer = window.setTimeout(() => { if (!cancelled) setConsumptionLoading(true) }, 0)
+    api<ConsumptionResult>(`/api/consumption?${params}`)
+      .then((result) => { if (!cancelled) { setConsumption(result); setConsumptionError('') } })
+      .catch((reason: Error) => { if (!cancelled) { setConsumption(null); setConsumptionError(reason.message) } })
+      .finally(() => { if (!cancelled) setConsumptionLoading(false) })
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [filtersLoaded, tab, consumptionLevel, consumptionStart, consumptionEnd, consumptionArea, consumptionEquipment, consumptionEquipmentInput, consumptionWorkOrder, consumptionWorkOrderEquipment, validConsumptionRange])
+
   const maxMonthly = useMemo(() => Math.max(1, ...(analysis?.mttr.monthly_trend.map((item) => item.mttr_hours ?? 0) ?? [])), [analysis])
   const selectedAsset = equipment.find((item) => item.serial_number === selectedEquipment)
   const equipmentInArea = selectedArea ? equipment.filter((item) => item.area_name === selectedArea) : equipment
@@ -121,14 +168,14 @@ function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">P</span><div><strong>PelletPulse</strong><small>مرکز هوشمند پایش نت</small></div></div>
         <div className="nav-label">فضای کاری</div>
-        <a className="nav-item active" href="#overview"><span>◫</span> نمای کلی</a>
-        <a className="nav-item" href="#equipment-panel"><span>⌘</span> تحلیل تجهیزات</a>
+        <button className={`nav-item ${tab === 'overview' ? 'active' : ''}`} onClick={() => setTab('overview')}><span>◫</span> نمای کلی</button>
+        <button className={`nav-item ${tab === 'consumption' ? 'active' : ''}`} onClick={() => setTab('consumption')}><span>▥</span> مصارف</button>
         <div className="sidebar-bottom"><span className="pulse-dot" /> سرویس محلی فعال</div>
       </aside>
 
       <section className="main-column">
-        <header className="topbar"><div><span className="breadcrumb">داشبورد</span><span className="slash">/</span><strong>نمای کلی</strong></div><div className="local-badge"><span className="pulse-dot" /> اتصال امن محلی</div></header>
-        <div className="content" id="overview">
+        <header className="topbar"><div><span className="breadcrumb">داشبورد</span><span className="slash">/</span><strong>{tab === 'overview' ? 'نمای کلی' : 'مصارف'}</strong></div><div className="local-badge"><span className="pulse-dot" /> اتصال امن محلی</div></header>
+        {tab === 'overview' ? <div className="content" id="overview">
           <div className="page-heading"><div><div className="eyebrow">پایش و تحلیل عملکرد</div><h1>سلام، به داشبورد نت خوش آمدید</h1><p>وضعیت دستورکارها و شاخص‌های تجهیزات را در یک نگاه دنبال کنید.</p></div><div className="date-chip">◷　 بازهٔ شمسی {year}/{startMonth} تا {year}/{endMonth}</div></div>
 
           <section className="filter-card" aria-label="فیلترهای گزارش">
@@ -164,10 +211,58 @@ function App() {
           </div>
 
           <footer className="footer-note"><span>ⓘ</span> MTTR برابر مجموع زمان توقف دستورکارهای اصلاحی و اضطراریِ تکمیل‌شده تقسیم بر تعداد همان دستورکارهاست.</footer>
-        </div>
+        </div> : <ConsumptionView
+          areas={areas} equipment={equipment} workOrders={workOrders}
+          startDate={consumptionStart} endDate={consumptionEnd} level={consumptionLevel}
+          area={consumptionArea} equipmentCode={consumptionEquipment} workOrder={consumptionWorkOrder}
+          workOrderEquipment={consumptionWorkOrderEquipment}
+          result={validConsumptionRange ? consumption : null} error={validConsumptionRange ? consumptionError : 'قالب تاریخ باید YYYY/MM/DD باشد و تاریخ شروع از پایان بزرگ‌تر نباشد'} loading={validConsumptionRange && consumptionLoading}
+          onStartDate={setConsumptionStart} onEndDate={setConsumptionEnd}
+          onLevel={(value) => { setConsumptionLevel(value); setConsumption(null); if (value === 'equipment') { setConsumptionEquipment(''); setConsumptionEquipmentInput('') } }}
+          onArea={setConsumptionArea} onEquipment={setConsumptionEquipment} onWorkOrder={setConsumptionWorkOrder}
+          equipmentInput={consumptionEquipmentInput} onEquipmentInput={(value) => { setConsumptionEquipmentInput(value); setConsumptionEquipment('') }}
+          onWorkOrderEquipment={(value) => { setConsumptionWorkOrderEquipment(value); setConsumptionWorkOrder('') }}
+        />}
       </section>
     </main>
   )
 }
 
 export default App
+
+type ConsumptionViewProps = {
+  areas: string[]; equipment: Equipment[]; workOrders: { work_order_id: string; work_order_number: string }[]
+  startDate: string; endDate: string; level: ConsumptionLevel; area: string; equipmentCode: string; workOrder: string; workOrderEquipment: string
+  result: ConsumptionResult | null; error: string; loading: boolean
+  onStartDate: (value: string) => void; onEndDate: (value: string) => void; onLevel: (value: ConsumptionLevel) => void
+  onArea: (value: string) => void; onEquipment: (value: string) => void; onWorkOrder: (value: string) => void; onWorkOrderEquipment: (value: string) => void
+  equipmentInput: string; onEquipmentInput: (value: string) => void
+}
+
+function ConsumptionView(props: ConsumptionViewProps) {
+  const { areas, equipment, workOrders, startDate, endDate, level, area, equipmentCode, workOrder, workOrderEquipment, result, error, loading } = props
+  const chartMode = level === 'factory' || level === 'area'
+  const maxValue = Math.max(1, ...(result?.materials.map((row) => row.quantity ?? 0) ?? []))
+  const title = level === 'factory' ? '۱۰ قلم با بیشترین تحویل در کارخانه' : level === 'area' ? `۱۰ قلم با بیشترین تحویل در ${area}` : level === 'equipment' ? `مواد تحویل‌شده برای ${equipmentCode}` : `مواد دستورکار ${workOrder}`
+  return <div className="content consumption-content">
+    <div className="page-heading"><div><div className="eyebrow">تحویل قطعات به تعمیرات</div><h1>مصارف</h1><p>مقدار تحویل از حوالهٔ انبار است؛ برگشتی کسر نمی‌شود و لزوماً مصرف/نصب واقعی نیست.</p></div><div className="date-chip">بازهٔ شمسی {startDate} تا {endDate}</div></div>
+    <section className="filter-card consumption-filters" aria-label="فیلترهای مصارف">
+      <div className="filter-title"><span>☷</span><div><strong>پارامترهای گزارش</strong><small>سطح و بازهٔ گزارش را انتخاب کنید</small></div></div>
+      <label>از تاریخ<input type="text" inputMode="numeric" dir="ltr" value={startDate} onChange={(event) => props.onStartDate(event.target.value)} /></label>
+      <label>تا تاریخ<input type="text" inputMode="numeric" dir="ltr" value={endDate} onChange={(event) => props.onEndDate(event.target.value)} /></label>
+      <label>سطح گزارش<select value={level} onChange={(event) => props.onLevel(event.target.value as ConsumptionLevel)}><option value="factory">کارخانه</option><option value="area">ناحیه</option><option value="equipment">تجهیز</option><option value="work_order">دستورکار</option></select></label>
+      {level === 'area' && <label>ناحیه<select value={area} onChange={(event) => props.onArea(event.target.value)}><option value="">انتخاب ناحیه</option>{areas.filter((name, index) => areas.indexOf(name) === index && equipment.some((item) => item.area_name === name)).map((item) => <option key={item} value={item}>{item}</option>)}</select></label>}
+      {level === 'equipment' && <label>کد تجهیز<input type="text" dir="ltr" list="consumption-equipment-options" value={props.equipmentInput} onChange={(event) => { const value = event.target.value; props.onEquipmentInput(value); const match = equipment.find((item) => item.serial_number.toLowerCase() === value.trim().toLowerCase()); if (match) props.onEquipment(match.serial_number) }} placeholder="مثلاً 0710FN01" /><datalist id="consumption-equipment-options">{equipment.filter((item, index) => equipment.findIndex((candidate) => candidate.serial_number === item.serial_number) === index).map((item) => <option key={item.serial_number} value={item.serial_number}>{item.name} — {item.area_name}</option>)}</datalist></label>}
+      {level === 'work_order' && <><label>کد تجهیز<select value={workOrderEquipment} onChange={(event) => props.onWorkOrderEquipment(event.target.value)}><option value="">انتخاب تجهیز</option>{equipment.map((item, index) => equipment.findIndex((candidate) => candidate.serial_number === item.serial_number) === index && <option key={item.serial_number} value={item.serial_number}>{item.serial_number} — {item.name}</option>)}</select></label><label>شمارهٔ دستورکار<select value={workOrder} onChange={(event) => props.onWorkOrder(event.target.value)} disabled={!workOrderEquipment}><option value="">{workOrderEquipment ? 'انتخاب دستورکار' : 'ابتدا تجهیز را انتخاب کنید'}</option>{workOrders.map((item) => <option key={item.work_order_id} value={item.work_order_number}>{item.work_order_number}</option>)}</select></label></>}
+    </section>
+    {error && <div role="alert" className="error-banner"><span>!</span><div><strong>دریافت گزارش ممکن نشد</strong><p>{error}</p></div></div>}
+    {loading && <div className="empty-state"><strong>در حال دریافت گزارش…</strong></div>}
+    {result && !loading && <section className="panel consumption-results"><div className="panel-heading"><div><h2>{title}</h2><p>تاریخ گزارش دستورکار · بازهٔ inclusive · واحدها جداگانه</p></div><span className="unit-pill">{result.materials.length.toLocaleString('fa-IR')} قلم</span></div>
+      {chartMode ? <div className="consumption-chart">{result.materials.map((row) => { const value = row.quantity ?? 0; return <div className="consumption-bar-row" key={`${row.part_id}:${row.unit_id}`}><div className="consumption-bar-label"><strong>{row.part_code} — {row.part_description}</strong><span>{formatQty(value)} {row.unit_name}</span></div><div className="consumption-bar-track"><i style={{ width: `${value / maxValue * 100}%` }} /></div></div> })}</div>
+        : <><div className="unit-pill field-basis">`StandardForecastQty` در ستون استاندارد و پیش‌بینی استاندارد تکرار می‌شود؛ ستون مستقل پیش‌بینی در منبع نیست.</div><div className="table-wrap"><table className="consumption-table"><thead><tr><th>نام قطعه</th><th>کد قطعه</th><th>استاندارد (پیش‌بینی استاندارد)</th><th>پیش‌بینی‌شده*</th><th>برنامه‌ریزی‌شده</th><th>تحویل‌شده</th><th>واحد</th></tr></thead><tbody>{result.materials.map((row) => <tr key={`${row.part_id}:${row.unit_id}`}><td>{row.part_description}</td><td>{row.part_code}</td><td>{formatQty(row.standard_forecast_quantity)}</td><td>{formatQty(row.standard_forecast_quantity)}</td><td>{formatQty(row.planned_quantity)}</td><td>{formatQty(row.issued_quantity)}</td><td>{row.unit_name}</td></tr>)}</tbody></table></div></>}
+    </section>}
+  </div>
+}
+
+function formatQty(value: number | null | undefined): string { return value == null ? '—' : value.toLocaleString('fa-IR', { maximumFractionDigits: 2 }) }
+function asciiDigits(value: string): string { return value.replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit))).replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))) }

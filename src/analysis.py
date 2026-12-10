@@ -1111,9 +1111,8 @@ def top_issued_materials_by_area(area_name: str, start_date: str, end_date: str,
     for (part_id, unit_id), group in issued.groupby(["part_id", "unit_id"], sort=False, dropna=False):
         if not part_id:
             continue
-        part = resolved[resolved["part_id"].eq(part_id)].iloc[0]
         first = group.iloc[0]
-        rows.append({"part_id": part_id, "part_code": part["part_code"], "part_description": part["part_description"], "unit_id": unit_id, "unit_name": first["unit_name"], "issued_quantity": float(group["issued_quantity"].sum()), "work_order_count": int(group["work_order_id"].nunique())})
+        rows.append({"part_id": part_id, "part_code": first["part_code"], "part_description": first["part_description"], "unit_id": unit_id, "unit_name": first["unit_name"], "issued_quantity": float(group["issued_quantity"].sum()), "work_order_count": int(group["work_order_id"].nunique())})
     rows.sort(key=lambda x: (-x["issued_quantity"], str(x["part_code"]).casefold()))
     return {"area": area_name, "date_range": {"start": start, "end": end, "basis": "تاریخ گزارش دستورکار"}, "work_order_count": len(ids), "ranking_basis": "sum(IssuedQty) from issue lines; returns are not subtracted", "materials": rows[:limit]}
 
@@ -1147,9 +1146,28 @@ def top_materials_by_area_for_factory(start_date: str, end_date: str, limit: int
             family |= children
         ids = set(selected_orders.loc[selected_orders["asset_code"].isin(family), "WorkOrderID"].map(_clean))
         f = issue_rows[issue_rows["work_order_id"].isin(ids)].copy()
+        f = f.merge(
+            resolved[["part_id", "part_code", "part_description"]].drop_duplicates("part_id"),
+            on="part_id",
+            how="left",
+            suffixes=("", "_plan"),
+        )
+        f["part_code"] = f["part_code"].replace("", pd.NA).fillna(f["part_code_plan"])
+        f["part_description"] = f["part_description"].replace("", pd.NA).fillna(f["part_description_plan"])
         f["area_name"] = area
         frames.append(f)
     all_issues = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    plan_part_ids = set(resolved["part_id"].map(_clean))
+    extra_part_ids = set(all_issues["part_id"].map(_clean)) - plan_part_ids
+    if extra_part_ids:
+        parts = read_excel(settings.parts_file)
+        _require_columns(parts, {"کد قطعه", "کد قطعه__2", "شرح قطعه"}, settings.parts_file)
+        extra_parts = parts[parts["کد قطعه"].map(_clean).isin(extra_part_ids)][["کد قطعه", "کد قطعه__2", "شرح قطعه"]].copy()
+        extra_parts["part_id"] = extra_parts["کد قطعه"].map(_clean)
+        extra_parts = extra_parts.rename(columns={"کد قطعه__2": "part_code_catalog", "شرح قطعه": "part_description_catalog"})
+        all_issues = all_issues.merge(extra_parts[["part_id", "part_code_catalog", "part_description_catalog"]], on="part_id", how="left")
+        all_issues["part_code"] = all_issues["part_code"].replace("", pd.NA).fillna(all_issues["part_code_catalog"])
+        all_issues["part_description"] = all_issues["part_description"].replace("", pd.NA).fillna(all_issues["part_description_catalog"])
     top_ids = all_issues.dropna(subset=["issued_quantity"]).groupby(["part_id", "unit_id"], dropna=False)["issued_quantity"].sum().sort_values(ascending=False, kind="stable").head(limit).index
     materials=[]
     for part_id, unit_id in top_ids:
@@ -1160,9 +1178,157 @@ def top_materials_by_area_for_factory(start_date: str, end_date: str, limit: int
             if group.empty:
                 continue
             area_rows.append({"area": area, "issued_quantity": float(group["issued_quantity"].sum()), "work_order_count": int(group["work_order_id"].nunique())})
-        first=resolved[resolved["part_id"].eq(part_id)].iloc[0]
-        materials.append({"part_id": part_id, "part_code": first["part_code"], "part_description": first["part_description"], "unit_id": unit_id, "unit_name": first["unit_name"], "factory_issued_quantity": float(part_rows["issued_quantity"].sum(min_count=1)), "areas": area_rows})
+        first=part_rows.iloc[0]
+        catalog_match = all_issues[all_issues["part_id"].eq(part_id)].iloc[0]
+        materials.append({"part_id": part_id, "part_code": catalog_match["part_code"], "part_description": catalog_match["part_description"], "unit_id": unit_id, "unit_name": first["unit_name"], "factory_issued_quantity": float(part_rows["issued_quantity"].sum(min_count=1)), "areas": area_rows})
     return {"date_range": {"start": start, "end": end, "basis": "تاریخ گزارش دستورکار"}, "ranking_basis": "factory-wide sum(IssuedQty) grouped by part and unit; returns are not subtracted", "materials": materials}
+
+
+def list_work_orders(config: DataConfig | None = None, start_date: str | None = None, end_date: str | None = None) -> list[dict[str, str]]:
+    """Return reportable work-order numbers and IDs for consumption filtering."""
+    settings = _config(config)
+    orders = read_excel(settings.work_orders_file)
+    _require_columns(orders, {"WorkOrderID", "WorkOrderNumber"}, settings.work_orders_file)
+    selected = orders
+    if start_date is not None and end_date is not None:
+        _start, _end, valid_dates = _validated_jalali_range(start_date, end_date, settings)
+        _require_columns(orders, {"تاریخ گزارش"}, settings.work_orders_file)
+        selected = orders[orders["تاریخ گزارش"].map(_jalali_date).isin(valid_dates)]
+    return [
+        {"work_order_id": _clean(row["WorkOrderID"]), "work_order_number": _clean(row["WorkOrderNumber"])}
+        for _, row in selected.iterrows()
+        if _clean(row["WorkOrderID"]) and _clean(row["WorkOrderNumber"])
+    ]
+
+
+def list_work_orders_for_equipment(
+    equipment: str, start_date: str, end_date: str, *, config: DataConfig | None = None
+) -> list[dict[str, str]]:
+    """List report-date work orders for an equipment family and date range."""
+    settings = _config(config)
+    _, _, valid_dates = _validated_jalali_range(start_date, end_date, settings)
+    orders, assets = read_excel(settings.work_orders_file), read_excel(settings.assets_file)
+    _require_columns(orders, {"WorkOrderID", "WorkOrderNumber", "کد دستگاه", "تاریخ گزارش"}, settings.work_orders_file)
+    _asset, family = _resolve_asset_family_codes(assets, equipment)
+    selected = orders[orders["کد دستگاه"].map(_clean).isin(family) & orders["تاریخ گزارش"].map(_jalali_date).isin(valid_dates)]
+    return [
+        {"work_order_id": _clean(row["WorkOrderID"]), "work_order_number": _clean(row["WorkOrderNumber"])}
+        for _, row in selected.drop_duplicates("WorkOrderID").iterrows()
+        if _clean(row["WorkOrderID"]) and _clean(row["WorkOrderNumber"])
+    ]
+
+
+def top_planned_materials_by_area(area_name: str, start_date: str, end_date: str, limit: int = 10, *, config: DataConfig | None = None) -> dict[str, object]:
+    """Rank forecast and planned quantity by area, preserving part units."""
+    forecast = top_forecast_materials_by_area(area_name, start_date, end_date, limit, config=config)
+    settings = _config(config)
+    resolved, orders, assets, _, _, _issues = _work_order_material_context(settings)
+    locations = read_excel(settings.locations_file)
+    area_rows = locations[locations["LocationName"].map(_clean).str.casefold().eq(area_name.strip().casefold())]
+    location_ids = set(area_rows["محل استقرار"].map(_clean))
+    direct = set(assets.loc[assets["محل استقرار"].map(_clean).isin(location_ids), "کد دستگاه"].map(_clean))
+    parents = {_clean(row["کد دستگاه"]): _clean(row["دستگاه والد"]) for _, row in assets.iterrows()}
+    family = set(direct)
+    while True:
+        children = {code for code, parent in parents.items() if parent in family} - family
+        if not children:
+            break
+        family.update(children)
+    start, end, valid_dates = _validated_jalali_range(start_date, end_date, settings)
+    dates = orders["تاریخ گزارش"].map(_jalali_date)
+    ids = set(orders.loc[orders["کد دستگاه"].map(_clean).isin(family) & dates.isin(valid_dates), "WorkOrderID"].map(_clean))
+    selected = resolved[resolved["work_order_id"].isin(ids) & ~resolved["asset_mismatch"]]
+    planned_rows = []
+    for (part_id, unit_id), group in selected.groupby(["part_id", "unit_id"], sort=False, dropna=False):
+        first = group.iloc[0]
+        vals = group["planned_quantity"].dropna()
+        planned_rows.append({"part_id": part_id, "part_code": first["part_code"], "part_description": first["part_description"], "unit_id": unit_id, "unit_name": first["unit_name"], "planned_quantity": float(vals.sum()) if not vals.empty else None})
+    planned_by_key = {(item["part_id"], item["unit_id"]): item["planned_quantity"] for item in planned_rows}
+    materials = []
+    for row in forecast["materials"]:
+        item = dict(row)
+        item["planned_quantity"] = planned_by_key.get((item["part_id"], item["unit_id"]))
+        materials.append(item)
+    return {**forecast, "date_range": {"jalali_start": start, "jalali_end": end, "basis": "تاریخ گزارش دستورکار"}, "materials": materials}
+
+
+def summarize_consumption_scope(
+    scope: str,
+    start_date: str,
+    end_date: str,
+    *,
+    area_name: str | None = None,
+    equipment: str | None = None,
+    work_order: str | None = None,
+    limit: int = 10,
+    config: DataConfig | None = None,
+) -> dict[str, object]:
+    """Return data payload selected by the UI's consumption scope."""
+    if scope == "factory":
+        if not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        result = top_materials_by_area_for_factory(start_date, end_date, limit, config=config)
+        return {"scope": scope, **result, "materials": [{"part_id": item["part_id"], "part_code": item["part_code"], "part_description": item["part_description"], "unit_id": item["unit_id"], "unit_name": item["unit_name"], "quantity": item["factory_issued_quantity"]} for item in result["materials"]]}
+    if scope == "area":
+        if not 1 <= limit <= 100:
+            raise ValueError("limit must be from 1 to 100")
+        if not area_name:
+            raise ValueError("area_name is required for area scope")
+        result = top_issued_materials_by_area(area_name, start_date, end_date, limit, config=config)
+        return {
+            "scope": scope,
+            "area": area_name,
+            "date_range": result["date_range"],
+            "ranking_basis": result["ranking_basis"],
+            "materials": [
+                {
+                    **row,
+                    "quantity": row["issued_quantity"],
+                }
+                for row in result["materials"]
+            ],
+        }
+    if scope == "equipment":
+        if not equipment:
+            raise ValueError("equipment is required for equipment scope")
+        result = summarize_work_order_materials_by_equipment(equipment, start_date, end_date, config=config)
+        grouped: dict[tuple[str, str], dict[str, object]] = {}
+        for order in result["work_orders"]:
+            for item in order["materials"]:
+                key = (item["part_id"], item["unit_id"])
+                current = grouped.setdefault(key, {**item, "planned_quantity": 0.0, "standard_forecast_quantity": 0.0, "issued_quantity": 0.0, "work_order_count": 0})
+                for field in ("planned_quantity", "standard_forecast_quantity", "issued_quantity"):
+                    if item[field] is not None:
+                        current[field] = (current[field] or 0.0) + float(item[field])
+                current["work_order_count"] = int(current["work_order_count"]) + 1
+        return {"scope": scope, "equipment": result["equipment"], "date_range": result["date_range"], "work_order_count": result["work_order_count"], "materials": list(grouped.values())}
+    if scope == "work_order":
+        if not work_order or not equipment:
+            raise ValueError("equipment and work_order are required for work_order scope")
+        settings = _config(config)
+        start, end, valid_dates = _validated_jalali_range(start_date, end_date, settings)
+        orders = read_excel(settings.work_orders_file)
+        _require_columns(orders, {"WorkOrderID", "WorkOrderNumber", "تاریخ گزارش"}, settings.work_orders_file)
+        query = str(work_order).strip().casefold()
+        matches = orders[
+            orders["WorkOrderNumber"].map(_clean).str.casefold().eq(query)
+            | orders["WorkOrderID"].map(_clean).str.casefold().eq(query)
+        ]
+        if matches.empty:
+            raise ValueError(f"Work order not found by exact number or ID: {work_order}")
+        eligible_ids = set(
+            orders.loc[
+                orders["تاریخ گزارش"].map(_jalali_date).isin(valid_dates), "WorkOrderID"
+            ].map(_clean)
+        )
+        if not matches["WorkOrderID"].map(_clean).isin(eligible_ids).any():
+            raise ValueError("Work order is outside the selected report-date range")
+        _selected_asset, equipment_family = _resolve_asset_family_codes(read_excel(settings.assets_file), equipment)
+        if not matches["کد دستگاه"].map(_clean).isin(equipment_family).any():
+            raise ValueError("Work order does not belong to the selected equipment family")
+        result = summarize_work_order_material_plan(work_order, config=config)
+        return {"scope": scope, "work_order": result["work_order"], "date_range": {"start": start, "end": end, "basis": "تاریخ گزارش دستورکار"}, "materials": result["materials"], "totals": result["totals"]}
+    raise ValueError("scope must be one of factory, area, equipment, work_order")
 
 
 def compare_forecast_and_issued_materials_by_area(area_name: str, start_date: str, end_date: str, limit: int = 5, *, config: DataConfig | None = None) -> dict[str, object]:

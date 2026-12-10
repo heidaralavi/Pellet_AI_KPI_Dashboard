@@ -520,6 +520,8 @@ def test_new_material_reporting_tools_are_registered() -> None:
         "top_issued_materials_by_area",
         "compare_area_forecast_and_issued_materials",
         "top_factory_materials_by_area",
+        "summarize_consumption",
+        "list_work_orders",
     ]
     assert all(asyncio.run(server.mcp.get_tool(name)) is not None for name in names)
 

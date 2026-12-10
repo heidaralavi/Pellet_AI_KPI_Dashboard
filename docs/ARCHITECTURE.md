@@ -34,6 +34,10 @@ Excelهای data/ → pelletpulse_excel + data_config → سرویس عمومی 
 - `GET /api/areas/{area_name}/material-comparison`: فهرست‌های برتر مجزای پیش‌بینی استاندارد و `IssuedQty` تحویل‌شده در یک ناحیه.
 - `GET /api/areas/{area_name}/top-issued-materials`: رتبه‌بندی مقدار تحویل حواله‌ای در ناحیه.
 - `GET /api/materials/top-by-area-breakdown`: رتبه‌بندی کارخانه‌ای تحویل‌ها و breakdown هر قلم به تفکیک ناحیه.
+- `GET /api/consumption?scope=factory|area|equipment|work_order&start_date=...&end_date=...`: endpoint یکپارچهٔ تب مصارف؛ در سطوح نموداری top-10 تحویل، و در سطح تجهیز/دستورکار اقلام و مقادیر برنامه/استاندارد/پیش‌بینی/تحویل را می‌دهد. پارامتر `equipment` در سطح تجهیز مقدار دقیق `serial_number` است. `GET /api/work-orders?start_date=...&end_date=...&equipment=...` گزینه‌های دستورکار را برای بازه و (اختیاری) خانوادهٔ تجهیز محدود می‌کند.
+- برای منوی شمارهٔ دستورکار با انتخاب تجهیز، UI از `GET /api/work-orders?start_date=...&end_date=...&equipment=...` استفاده می‌کند تا فقط دستورکارهای خانوادهٔ تجهیز در بازه بازگردند.
+- منوی تجهیز در تب «مصارف» ورودی تایپی با پیشنهادهای بومی مرورگر (`datalist`) دارد؛ گزینه‌ها ابتدا بر مبنای `serial_number` به‌صورت الفبایی مرتب، و هنگام تایپ با سازوکار بومی `datalist` قابل پالایش‌اند. گزارش فقط پس از تطبیق کد کامل موجود در فهرست تجهیزات درخواست می‌شود؛ نام تجهیز و ناحیه در پیشنهاد قابل مشاهده‌اند.
+- قرارداد مصرف UI: `/api/consumption` یکپارچه دادهٔ چهار سطح را برمی‌گرداند؛ کارخانه/ناحیه top-10 بر اساس `IssuedQty` برای نمودار، تجهیز مواد تجمیعی از خانوادهٔ انتخابی و دستورکار مواد همان دستورکار را می‌دهد. `/api/work-orders?start_date=&end_date=` گزینه‌های دستورکار بازه را برای منوی UI تأمین می‌کند.
 
 تمام endpointهای مواد، تاریخ شمسی معتبر در تقویم پروژه را به‌صورت inclusive می‌پذیرند؛ تحویل از `AI_12_MaterialIssues.IssuedQty` می‌آید، برگشت کسر نمی‌شود و مقدارها بر حسب part و واحد نگه داشته می‌شوند. API در `GET /api/materials/top-by-area` نیز endpoint رتبه‌بندی هم‌ارز بدون breakdown ناحیه دارد.
 

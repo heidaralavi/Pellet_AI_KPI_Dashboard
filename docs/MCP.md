@@ -167,8 +167,12 @@ MTTR سالانه و روند ماهانهٔ تجهیز و اجزایش:
 - `compare_area_forecast_and_issued_materials(area_name, start_date, end_date, limit=5)` رتبه‌بندی برتر پیش‌بینی استاندارد را با رتبه‌بندی برتر مقدار تحویل واقعی (`IssuedQty`) در همان ناحیه و بازه مقایسه می‌کند. دو فهرست مستقل‌اند و ممکن است قطعات متفاوتی در صدر هرکدام باشند.
 - `top_factory_materials_by_area(start_date, end_date, limit=10)` اقلام با بیشترین مجموع `IssuedQty` در سطح کارخانه را همراه breakdown مقدار و تعداد دستورکار هر ناحیه برمی‌گرداند.
 - `top_issued_materials_by_area(area_name, start_date, end_date, limit=5)` فهرست تحویل واقعی همان ناحیه را رتبه‌بندی می‌کند.
+- `summarize_consumption(scope, start_date, end_date, ...)` همین خروجی یکپارچه را در MCP برای چهار سطح ممکن می‌کند؛ `scope` یکی از `factory`, `area`, `equipment`, `work_order` است و فیلتر متناظر را با `area_name`, `equipment` یا `work_order` می‌گیرد.
+- `list_work_orders(start_date, end_date, equipment=None)` شماره/شناسه دستورکارهایی را که تاریخ گزارش‌شان در بازه است برمی‌گرداند؛ با دادن تجهیز، فقط خانوادهٔ همان تجهیز لحاظ می‌شود.
 - همهٔ رتبه‌بندی‌ها به تفکیک `part_id` و `UnitID` انجام می‌شوند؛ مقدارهای واحد متفاوت با هم جمع یا مقایسه نمی‌شوند. «تحویل واقعی» در این قرارداد به معنی مقدار حواله‌شده به دستورکار است، نه مصرف/نصب واقعی؛ برگشت کسر نمی‌شود (D-023).
 - پیوند ردیف تحویل به برنامه بر اساس `WorkOrderID + part_id + UnitID` است؛ شناسه‌های قطعه از طریق کلید اول «کد قطعه» به کاتالوگ قطعه وصل می‌شوند و نباید با ستون دوم کد نمایشی اشتباه شوند. جمع رتبه‌بندی تحویل از تمام خطوط حوالهٔ مشمول بازه می‌آید، نه فقط اقلامی که در برنامهٔ مواد هم ردیف دارند.
+- در قرارداد جدول UI، `StandardForecastQty` فقط یک داده است: مقدار استاندارد/پیش‌بینی استاندارد؛ `WorkOrderPartQty` مقدار برنامه‌ریزی‌شده است. اگر UI هر دو عنوان «استاندارد» و «پیش‌بینی‌شده» را جدا نشان دهد، هر دو از همان `StandardForecastQty` خواهند بود و باید با برچسب «پیش‌بینی استاندارد» از تکرار معنایی آگاه بود؛ ستون پیش‌بینی مستقل در منبع موجود نیست.
+- ورودی تجهیز تب UI بر اساس `AI_02_Assets[سریال نامبر]` است، نه UUID «کد دستگاه». فهرست پیشنهادها بر مبنای شماره سریال مرتب می‌شود و با تایپ همان کد، پیشنهادها محدود می‌شوند؛ فقط شماره سریال کاملِ موجود برای واکشی گزارش معتبر است.
 
 نمونهٔ سؤال تجهیز: `{"equipment":"0710FN02","start_date":"1404/01/06","end_date":"1404/05/25"}`.
 
@@ -176,7 +180,9 @@ MTTR سالانه و روند ماهانهٔ تجهیز و اجزایش:
 
 نمونهٔ ده قلم پرتحویل کارخانه با شکست ناحیه‌ای: `{"start_date":"1405/01/01","end_date":"1405/12/29","limit":10}`.
 
-مسیرهای داده به‌صورت پیش‌فرض نسبت به ریشهٔ مخزن هستند و با متغیرهای زیر قابل جایگزینی‌اند: `PELLETPULSE_ASSETS_FILE`، `PELLETPULSE_WORK_ORDERS_FILE`، `PELLETPULSE_ASSET_COMPONENTS_FILE`، `PELLETPULSE_CALENDAR_FILE`، `PELLETPULSE_LOCATIONS_FILE`، `PELLETPULSE_WORK_ORDER_STATUSES_FILE`، `PELLETPULSE_WORK_ORDER_TYPES_FILE`، `PELLETPULSE_PARTS_FILE`، `PELLETPULSE_UNITS_FILE` و `PELLETPULSE_WORK_ORDER_MATERIAL_PLAN_FILE`.
+این گزارش‌های API/MCP سرویس‌های داده‌ای برای UI «مصارف» نیز هستند؛ تب UI سطح گزارش را از میان کارخانه/ناحیه/تجهیز/دستورکار انتخاب می‌کند و همان تاریخ شمسی inclusive را می‌فرستد. برای کارخانه/ناحیه از رتبه‌بندی `IssuedQty` و برای تجهیز/دستورکار از گزارش ردیف‌های مواد استفاده می‌شود.
+
+مسیرهای داده به‌صورت پیش‌فرض نسبت به ریشهٔ مخزن هستند و با متغیرهای زیر قابل جایگزینی‌اند: `PELLETPULSE_ASSETS_FILE`، `PELLETPULSE_WORK_ORDERS_FILE`، `PELLETPULSE_ASSET_COMPONENTS_FILE`، `PELLETPULSE_CALENDAR_FILE`، `PELLETPULSE_LOCATIONS_FILE`، `PELLETPULSE_WORK_ORDER_STATUSES_FILE`، `PELLETPULSE_WORK_ORDER_TYPES_FILE`، `PELLETPULSE_PARTS_FILE`، `PELLETPULSE_UNITS_FILE`، `PELLETPULSE_WORK_ORDER_MATERIAL_PLAN_FILE` و `PELLETPULSE_MATERIAL_ISSUES_FILE`.
 
 ## اجرا
 

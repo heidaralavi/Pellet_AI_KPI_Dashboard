@@ -242,3 +242,20 @@ def test_area_forecast_api_delegates_to_domain_service(monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json()["args"] == ["Mixing", "1404/06/01", "1404/06/30", 5]
     assert api.data_service is server.analysis
+
+
+def test_consumption_api_delegates_selected_scope_and_filters(monkeypatch) -> None:
+    monkeypatch.setattr(analysis, "summarize_consumption_scope", lambda scope, start, end, **kwargs: {"scope": scope, "start": start, "end": end, "kwargs": kwargs})
+    response = client.get("/api/consumption", params={"scope": "equipment", "start_date": "1405/01/01", "end_date": "1405/02/31", "equipment": "EQ01"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["scope"] == "equipment"
+    assert payload["start"] == "1405/01/01"
+    assert payload["kwargs"]["equipment"] == "EQ01"
+
+
+def test_work_order_picker_can_be_limited_to_report_date_range(monkeypatch) -> None:
+    monkeypatch.setattr(analysis, "list_work_orders", lambda _config, start, end: [{"work_order_number": "WO-1", "work_order_id": "id-1", "range": f"{start}-{end}"}])
+    response = client.get("/api/work-orders", params={"start_date": "1405/01/01", "end_date": "1405/02/31"})
+    assert response.status_code == 200
+    assert response.json()["work_orders"][0]["range"] == "1405/01/01-1405/02/31"

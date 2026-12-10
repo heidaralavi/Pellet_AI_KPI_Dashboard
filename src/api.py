@@ -235,6 +235,76 @@ def factory_material_area_breakdown(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/api/work-orders/{work_order}/consumption")
+def work_order_consumption(work_order: str) -> dict[str, object]:
+    """Return planned, standard-forecast and issued quantities for one work order."""
+    try:
+        return data_service.summarize_work_order_material_plan(work_order, config=DEFAULT_DATA_CONFIG)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/work-orders")
+def work_order_list(
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    equipment: str | None = None,
+) -> dict[str, list[dict[str, str]]]:
+    try:
+        if (start_date is None) != (end_date is None):
+            raise HTTPException(status_code=422, detail="start_date و end_date باید با هم ارسال شوند")
+        if equipment and (start_date is None or end_date is None):
+            raise HTTPException(status_code=422, detail="برای فیلتر تجهیز باید بازهٔ تاریخ نیز ارسال شود")
+        if equipment and start_date and end_date:
+            orders = data_service.list_work_orders_for_equipment(equipment, start_date, end_date, config=DEFAULT_DATA_CONFIG)
+        else:
+            orders = data_service.list_work_orders(DEFAULT_DATA_CONFIG, start_date, end_date)
+        return {"work_orders": orders}
+    except HTTPException:
+        raise
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/consumption")
+def consumption_report(
+    scope: str = Query(pattern=r"^(factory|area|equipment|work_order)$"),
+    start_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    end_date: str = Query(pattern=r"^\d{4}/\d{2}/\d{2}$"),
+    area_name: str | None = None,
+    equipment: str | None = None,
+    work_order: str | None = None,
+    limit: int = Query(default=10, ge=1, le=100),
+) -> dict[str, object]:
+    try:
+        return data_service.summarize_consumption_scope(
+            scope,
+            start_date,
+            end_date,
+            area_name=area_name,
+            equipment=equipment,
+            work_order=work_order,
+            limit=limit,
+            config=DEFAULT_DATA_CONFIG,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/work-orders/{work_order}/consumption")
+def work_order_consumption_report(work_order: str) -> dict[str, object]:
+    try:
+        return data_service.summarize_work_order_material_plan(work_order, config=DEFAULT_DATA_CONFIG)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 if __name__ == "__main__":
     import uvicorn
 
