@@ -74,6 +74,33 @@ def _table_workbook(path: Path, headers: list[str], rows: list[list[object]]) ->
     workbook.save(path)
 
 
+def test_component_breakdown_contains_counted_work_orders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import pandas as pd
+
+    orders = pd.DataFrame([
+        {"WorkOrderID": "wo1", "WorkOrderNumber": "1001", "کد دستگاه": "asset-root", "محل وقوع ( دستگاه )": "component-root", "تاریخ گزارش": "1404/01/01", "WorkOrderStatusID": "status-open", "WorkOrderTypeID": "corrective"},
+        {"WorkOrderID": "wo2", "WorkOrderNumber": "1002", "کد دستگاه": "asset-root", "محل وقوع ( دستگاه )": "component-root", "تاریخ گزارش": "1404/01/02", "WorkOrderStatusID": "status-open", "WorkOrderTypeID": "pm"},
+    ])
+    assets = pd.DataFrame([
+        {"کد دستگاه": "asset-root", "TagNo": "EQ01", "سریال نامبر": "EQ01", "دستگاه والد": ""},
+    ])
+    components = pd.DataFrame([
+        {"ID": "component-root", "کد دستگاه": "asset-root", "بالاسری": "", "عنوان آیتم": "فن", "TagNumber": "FAN", "ComponentCode": "C1"},
+    ])
+    calendar = pd.DataFrame([{"JalaliDate": date, "GregorianDate": date} for date in ("1404/01/01", "1404/01/02")])
+    statuses = pd.DataFrame([{"WorkOrderStatusID": "status-open", "WorkOrderStatusName": "باز"}])
+    types = pd.DataFrame([{"WorkOrderTypeID": "corrective", "WorkOrderTypeName": "اصلاحی"}, {"WorkOrderTypeID": "pm", "WorkOrderTypeName": "آماده سازی"}])
+    from data_config import DataConfig
+    config = DataConfig(tmp_path / "assets.xlsx", tmp_path / "orders.xlsx", tmp_path / "components.xlsx", tmp_path / "calendar.xlsx", tmp_path / "locations.xlsx", tmp_path / "statuses.xlsx", tmp_path / "types.xlsx")
+    frames = {config.assets_file: assets, config.work_orders_file: orders, config.asset_components_file: components, config.calendar_file: calendar, config.work_order_statuses_file: statuses, config.work_order_types_file: types}
+    monkeypatch.setattr(analysis, "read_excel", lambda path: frames[path])
+    result = analysis.count_work_orders_by_component("EQ01", 1404, "01", "01", config=config)
+    assert result["components"][0]["work_orders"] == [
+        {"work_order_id": "wo1", "work_order_number": "1001", "report_date": "1404/01/01", "status": "باز", "work_order_type": "اصلاحی"},
+        {"work_order_id": "wo2", "work_order_number": "1002", "report_date": "1404/01/02", "status": "باز", "work_order_type": "آماده سازی"},
+    ]
+
+
 def test_counts_work_orders_by_component_for_jalali_month_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -82,6 +109,7 @@ def test_counts_work_orders_by_component_for_jalali_month_range(
     components = tmp_path / "components.xlsx"
     calendar = tmp_path / "calendar.xlsx"
     statuses = tmp_path / "statuses.xlsx"
+    types = tmp_path / "types.xlsx"
 
     _table_workbook(
         assets,
@@ -90,13 +118,13 @@ def test_counts_work_orders_by_component_for_jalali_month_range(
     )
     _table_workbook(
         orders,
-        ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "محل وقوع ( دستگاه )", "تاریخ گزارش", "WorkOrderStatusID"],
+        ["WorkOrderID", "WorkOrderNumber", "کد دستگاه", "محل وقوع ( دستگاه )", "تاریخ گزارش", "WorkOrderStatusID", "WorkOrderTypeID"],
         [
-            ["wo1", "1", "asset-root", "component-root", "1404/01/01", "status-open"],
-            ["wo2", "2", "asset-child", "component-child", "1404/10/30", "status-done"],
-            ["wo3", "3", "asset-root", "missing-component", "1404/05/12", "status-unknown"],
-            ["wo4", "4", "asset-root", "component-root", "1404/11/01", "status-open"],
-            ["wo5", "5", "other-asset", "component-root", "1404/05/01", "status-open"],
+            ["wo1", "1", "asset-root", "component-root", "1404/01/01", "status-open", "corrective"],
+            ["wo2", "2", "asset-child", "component-child", "1404/10/30", "status-done", "emergency"],
+            ["wo3", "3", "asset-root", "missing-component", "1404/05/12", "status-unknown", "corrective"],
+            ["wo4", "4", "asset-root", "component-root", "1404/11/01", "status-open", "corrective"],
+            ["wo5", "5", "other-asset", "component-root", "1404/05/01", "status-open", "corrective"],
         ],
     )
     _table_workbook(
@@ -116,8 +144,9 @@ def test_counts_work_orders_by_component_for_jalali_month_range(
     calendar_rows.extend([["1404/11/01", "2026-01-21"]])
     _table_workbook(calendar, ["JalaliDate", "GregorianDate"], calendar_rows)
     _table_workbook(statuses, ["WorkOrderStatusID", "WorkOrderStatusName"], [["status-open", "باز"], ["status-done", "اتمام یافته"]])
+    _table_workbook(types, ["WorkOrderTypeID", "WorkOrderTypeName"], [["corrective", "اصلاحی"], ["emergency", "اضطراری"]])
 
-    config = DataConfig(assets, orders, components, calendar, tmp_path / "locations.xlsx", statuses, tmp_path / "types.xlsx")
+    config = DataConfig(assets, orders, components, calendar, tmp_path / "locations.xlsx", statuses, types)
 
     result = analysis.count_work_orders_by_component("0710FN02", 1404, "01", "10", config=config)
 

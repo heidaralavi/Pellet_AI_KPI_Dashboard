@@ -372,12 +372,14 @@ def count_work_orders_by_component(
     components = read_excel(settings.asset_components_file)
     calendar = read_excel(settings.calendar_file)
     statuses = read_excel(settings.work_order_statuses_file)
+    types = read_excel(settings.work_order_types_file)
 
     _require_columns(assets, {"کد دستگاه", "TagNo", "سریال نامبر", "دستگاه والد"}, settings.assets_file)
     _require_columns(orders, {"WorkOrderID", "WorkOrderNumber", "کد دستگاه", "محل وقوع ( دستگاه )", "تاریخ گزارش", "WorkOrderStatusID"}, settings.work_orders_file)
     _require_columns(components, {"ID", "کد دستگاه", "بالاسری", "عنوان آیتم", "TagNumber", "ComponentCode"}, settings.asset_components_file)
     _require_columns(calendar, {"JalaliDate", "GregorianDate"}, settings.calendar_file)
     _require_columns(statuses, {"WorkOrderStatusID", "WorkOrderStatusName"}, settings.work_order_statuses_file)
+    _require_columns(types, {"WorkOrderTypeID", "WorkOrderTypeName"}, settings.work_order_types_file)
 
     lookup = str(equipment).strip().casefold()
     serial_matches = assets[assets["سریال نامبر"].map(_clean).str.casefold().eq(lookup)]
@@ -442,7 +444,13 @@ def count_work_orders_by_component(
         for _, row in statuses.iterrows()
         if _clean(row["WorkOrderStatusID"])
     }
+    type_names = {
+        _clean(row["WorkOrderTypeID"]): _clean(row["WorkOrderTypeName"])
+        for _, row in types.iterrows()
+        if _clean(row["WorkOrderTypeID"])
+    }
     counts: dict[str, int] = {}
+    orders_by_component: dict[str, list[dict[str, str]]] = {}
     unmatched: list[dict[str, str]] = []
     status_unmatched: list[dict[str, str]] = []
     component_ids_any_family = set(components["ID"].map(_clean))
@@ -463,6 +471,13 @@ def count_work_orders_by_component(
             unmatched.append({"work_order_number": _clean(order["WorkOrderNumber"]), "reference": component_id, "reason": reason})
             continue
         counts[component_id] = counts.get(component_id, 0) + 1
+        orders_by_component.setdefault(component_id, []).append({
+            "work_order_id": _clean(order["WorkOrderID"]),
+            "work_order_number": _clean(order["WorkOrderNumber"]),
+            "report_date": str(_jalali_date(order["تاریخ گزارش"])),
+            "status": status_names.get(status_id, "نامشخص") if status_id else "خالی",
+            "work_order_type": type_names.get(_clean(order["WorkOrderTypeID"]), "نامشخص") if _clean(order["WorkOrderTypeID"]) else "خالی",
+        })
 
     # Include zero-count components too and retain hierarchy/context identifiers.
     result_components = [
@@ -473,6 +488,7 @@ def count_work_orders_by_component(
             "component_code": _clean(component["ComponentCode"]),
             "parent_component_id": _clean(component["بالاسری"]),
             "work_order_count": counts.get(component_id, 0),
+            "work_orders": orders_by_component.get(component_id, []),
         }
         for component_id, component in component_by_id.items()
         if include_zero_count_components or counts.get(component_id, 0) > 0
