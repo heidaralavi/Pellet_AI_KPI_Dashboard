@@ -9,7 +9,7 @@ okrs: []
 invariants: ["INV-1", "INV-2", "INV-3", "INV-4"]
 context: ["docs/REQUIREMENTS.md", "docs/ARCHITECTURE.md", "src/api.py", "src/analysis.py", "web/src/App.tsx", "web/package.json", "pyproject.toml", "tests/test_api.py", "tests/test_consumption_ui_api.py"]
 after: [1]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
