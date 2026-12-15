@@ -18,68 +18,52 @@ risk: high
 
 ## Description
 
-کاربر نمودارهای جاری نمای کلی و مصارف را در مرورگر به‌صورت PNG با خروجی Matplotlib متناسب با فیلتر فعال می‌بیند؛ خروجی دانلود جداگانه و تغییر فرمول‌های دامنه‌ای خارج از Story است.
+کاربر نمودارهای جاری نمای کلی و مصارف را در مرورگر به‌صورت PNG تولیدشده با Matplotlib و متناسب با فیلتر فعال می‌بیند. دانلود جداگانه و تغییر فرمول‌های دامنه‌ای خارج از این Story است.
 
 ## Requirements
 
-- **E01-REQ-04 — تولید Matplotlib:** WHEN رابط وب نمودار پشتیبانی‌شده را درخواست می‌کند, THEN API shall تصویر همان دادهٔ دامنه را با Matplotlib تولید کند.
-- **E01-REQ-04 — پاسخ PNG:** WHEN تولید نمودار موفق است, THEN API shall تصویر PNG با `image/png` برای نمایش مستقیم مرورگر برگرداند.
-- **E01-REQ-04 — نمودارهای جاری:** WHEN UI نمودار می‌خواهد, THEN UI shall PNG همان فیلتر را نشان دهد.
-- **E01-REQ-04 — نتیجهٔ خالی:** IF بازهٔ معتبر داده ندارد, THEN API shall پاسخ خالی بدهد.
-- **E01-REQ-04 — پیام خالی:** IF API پاسخ خالی می‌دهد, THEN UI shall پیام خالی روشن نشان دهد.
-- **E01-REQ-04 — خطای تولید:** IF تاریخ نامعتبر یا render ناموفق است, THEN API shall خطای کنترل‌شده بدهد.
-- **E01-REQ-04 — ورودی نامعتبر:** IF پارامتر پشتیبانی‌نشده است, THEN API shall درخواست را رد کند و ورودی را مسیر فایل تفسیر نکند.
+- **E01-REQ-04 — تولید Matplotlib:** WHEN رابط وب نمودار پشتیبانی‌شده‌ای درخواست می‌کند, THEN API shall آن را از دادهٔ همان فیلتر با Matplotlib render کند.
+- **E01-REQ-04 — پاسخ PNG:** WHEN تولید نمودار موفق است, THEN API shall پاسخ PNG با content type برابر `image/png` برگرداند.
+- **E01-REQ-04 — نمایش نمودار:** WHEN UI پاسخ PNG می‌گیرد, THEN UI shall تصویر را برای فیلتر فعال و نوع نمودار متناظر نشان دهد.
+- **E01-REQ-04 — پوشش جاری:** WHEN UI روند MTTR یا رتبه‌بندی تحویل کارخانه/ناحیه را نمایش می‌دهد, THEN تصویر shall از endpoint نمودار Matplotlib متناظر بیاید.
+- **E01-REQ-04 — بازهٔ خالی:** IF بازهٔ معتبر نتیجه‌ای برای نمودار ندارد, THEN API shall پاسخ خالی مستند بدهد.
+- **E01-REQ-04 — حالت خالی UI:** IF API دادهٔ نمودار برنمی‌گرداند, THEN UI shall پیام خالی روشن نشان دهد و تصویر شکسته نسازد.
+- **E01-REQ-04 — خطای ورودی/تولید:** IF تاریخ نامعتبر است یا render شکست می‌خورد, THEN API shall خطای کنترل‌شده برگرداند.
+- **E01-REQ-04 — خطای UI:** IF درخواست نمودار ناموفق است, THEN UI shall پیام خطا نشان دهد و تصویر قبلی را به‌عنوان پاسخ جاری نگه ندارد.
+- **E01-REQ-04 — ورودی محدود:** IF پارامتر نمودار پشتیبانی‌نشده است, THEN API shall درخواست را رد کند و ورودی را مسیر فایل تفسیر نکند.
 
 ## Invariants & Boundaries
 
-- Binding invariants: `INV-1 — معنای تحویل حواله‌ای، نه مصرف/نصب واقعی`; `INV-2 — عدم حدس مرجع مبهم یا نامنطبق`; `INV-3 — تولید همهٔ نمودارهای Web UI با Matplotlib`; `INV-4 — عدم تغییر فایل‌های Excel`.
-- Must not change: فرمول KPI موجود، نگاشت تقویم شمسی، شمول دو سر بازه، گروه‌بندی مقدارها بر حسب واحد و رابط فارسی/RTL.
-- Non-goal: دانلود نمودار، دستکاری تعاملی plot، تعریف KPI جدید و افزودن ابزار نمودار به MCP.
+- Binding invariants: `INV-1 — مقدار حواله‌ای تحویل است نه مصرف/نصب واقعی`; `INV-2 — مرجع مبهم یا نامنطبق حدس زده نمی‌شود`; `INV-3 — همهٔ نمودارهای Web UI با Matplotlib تولید می‌شوند`; `INV-4 — فایل‌های Excel تغییر نمی‌کنند`.
+- Must not change: فرمول KPI موجود، نگاشت تقویم شمسی، شمول دو سر بازه، گروه‌بندی مقدار بر حسب واحد و رابط فارسی/RTL.
+- Non-goal: دانلود نمودار، دستکاری تعاملی plot، تعریف KPI جدید و افزودن ابزار نمودار MCP.
 
 ## Verification
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| E01-REQ-04 | درخواست نمودار MTTR یا مصارف با fixture ثابت | PNG غیرخالی از Matplotlib و payload دامنهٔ همان فیلتر تولید شود | آزمون سرویس، امضای PNG و منشأ رسم Matplotlib |
-| E01-REQ-04 | پاسخ موفق نمودار API | HTTP 200 با `image/png` و مرورگر تصویر همان فیلتر را نمایش دهد | آزمون قرارداد API و آزمون مرورگر |
-| E01-REQ-04 | نمودار MTTR و رتبه‌بندی کارخانه/ناحیه | همهٔ نمودارهای جاری از PNG API باشند و عنوان، واحد و بازهٔ شمسی روشن بماند | آزمون UI/مرورگر برای هر نوع نمودار |
-| E01-REQ-04 | بازهٔ معتبر بدون ردیف | پیام خالی دیده شود؛ تصویر شکسته یا نمودار قبلی نمایش داده نشود | آزمون API و حالت خالی UI |
-| E01-REQ-04 | تاریخ/پارامتر نامعتبر یا خطای render | خطای کنترل‌شده و قابل‌فهم باشد و تصویر قبلی پاک شود | آزمون منفی API و مرورگر |
-| E01-REQ-04 | دامنهٔ مسیرمانند یا markup در پارامتر | درخواست نامعتبر رد شود؛ دسترسی فایل یا اجرای markup رخ ندهد | آزمون اعتبارسنجی ورودی |
-| INV-1, INV-2, INV-4 | تولید نمودار با fixture فقط‌خواندنی | مقدار حواله‌ای درست برچسب بخورد، نگاشت حدسی نشود و hash منبع ثابت بماند | assertion قرارداد و hash قبل/بعد |
+| E01-REQ-04 | دادهٔ fixture برای MTTR یا رتبه‌بندی مصرف | PNG غیرخالی از مسیر Matplotlib و مطابق payload فیلترشده باشد | آزمون سرویس و بررسی امضای PNG |
+| E01-REQ-04 | درخواست API موفق | HTTP 200 و content type برابر `image/png` باشد | آزمون قراردادی API |
+| E01-REQ-04 | نمای کلی و نمودار کارخانه/ناحیه | تصویر متناظر با فیلتر به UI متصل باشد؛ عنوان، واحد و بازهٔ شمسی حفظ شوند | assertion رندر فرانت‌اند روی URL تصویر و آزمون پاسخ API |
+| E01-REQ-04 | بازهٔ معتبر بدون داده | پاسخ خالی مستند و حالت خالی UI دیده شود؛ تصویر شکسته/قدیمی وجود نداشته باشد | آزمون API و UI با fixture خالی |
+| E01-REQ-04 | تاریخ نامعتبر یا خطای Matplotlib | خطای کنترل‌شده و پیام قابل‌فهم بدون تصویر قبلی دیده شود | آزمون منفی API و assertion حالت UI |
+| E01-REQ-04 | پارامتر نامعتبر/path-like | درخواست رد شود و ورودی به مسیر فایل تبدیل نشود | آزمون اعتبارسنجی API |
+| INV-1, INV-2, INV-4 | نمودار مصرف با fixture و snapshot | معنا و واحد داده حفظ شود، نگاشت حدسی رخ ندهد و hash منابع ثابت بماند | assertion قرارداد و hash قبل/بعد |
 
-Verify: API و Web UI را محلی اجرا کنید؛ روند MTTR و نمودارهای مصارف کارخانه/ناحیه را ببینید و در پاسخ شبکه برای هرکدام PNG متناظر با فیلتر جاری و نوع محتوای `image/png` را تأیید کنید.
-
-- `src/api.py` — FastAPI exposes overview, analysis and consumption routes; add chart response adapters here without duplicating domain calculations.
-- `src/analysis.py` — shared read-only services calculate MTTR and factory/area material rankings; chart series must preserve those outputs, date scope and unit grouping.
-- `web/src/App.tsx` — existing MTTR trend and factory/area consumption rankings use browser-rendered CSS bars; replace these chart surfaces with the matching API PNG while retaining labels and loading/empty/error states.
-- `web/package.json` — `build` and `lint` are the frontend verification scripts.
-- `pyproject.toml` — add Matplotlib as a runtime dependency; use a headless backend for server-side rendering/tests.
-- `tests/test_api.py`, `tests/test_consumption_ui_api.py` — extend API fixtures for chart bytes, MIME type, validation, empty/error behavior and unchanged source hashes; check available browser-test infrastructure before adding dependencies.
-
-## Verification
-
-| Case / ID | Input / Condition | Expected Observable Output | Check Method |
-| --- | --- | --- | --- |
-| E01-REQ-04 | درخواست نمودار MTTR یا مصارف با fixture ثابت | PNG غیرخالی از Matplotlib و payload دامنهٔ همان فیلتر تولید شود | آزمون سرویس، امضای PNG و منشأ رسم Matplotlib |
-| E01-REQ-04 | پاسخ موفق نمودار API | HTTP 200 با `image/png` و مرورگر تصویر همان فیلتر را نمایش دهد | آزمون قرارداد API و آزمون مرورگر |
-| E01-REQ-04 | نمودار MTTR و رتبه‌بندی کارخانه/ناحیه | همهٔ نمودارهای جاری از PNG API باشند و عنوان، واحد و بازهٔ شمسی روشن بماند | آزمون UI/مرورگر برای هر نوع نمودار |
-| E01-REQ-04 | بازهٔ معتبر بدون ردیف | پیام خالی دیده شود؛ تصویر شکسته یا نمودار قبلی نمایش داده نشود | آزمون API و حالت خالی UI |
-| E01-REQ-04 | تاریخ/پارامتر نامعتبر یا خطای render | خطای کنترل‌شده و قابل‌فهم باشد و تصویر قبلی پاک شود | آزمون منفی API و مرورگر |
-| E01-REQ-04 | دامنهٔ مسیرمانند یا markup در پارامتر | درخواست نامعتبر رد شود؛ دسترسی فایل یا اجرای markup رخ ندهد | آزمون اعتبارسنجی ورودی |
-| INV-1, INV-2, INV-4 | تولید نمودار با fixture فقط‌خواندنی | مقدار حواله‌ای درست برچسب بخورد، نگاشت حدسی نشود و hash منبع ثابت بماند | assertion قرارداد و hash قبل/بعد |
-
-Verify: API و Web UI را محلی اجرا کنید؛ روند MTTR و نمودارهای مصارف کارخانه/ناحیه را ببینید و در پاسخ شبکه برای هرکدام PNG متناظر با فیلتر جاری و نوع محتوای `image/png` را تأیید کنید.
+Verify: API و Vite را محلی اجرا کنید؛ روند MTTR و نمودارهای کارخانه/ناحیه را ببینید و بررسی کنید هر تصویر از پاسخ PNG همان فیلتر بارگیری شده است.
 
 ## References
 
-- parent — `_bmad-output/initiative-stabilize-and-accept/tickets/epic-integrate-and-accept/epic-integrate-and-accept.md`, Requirements and INV-3
+- parent — `_bmad-output/initiative-stabilize-and-accept/tickets/epic-integrate-and-accept/epic-integrate-and-accept.md`, E01-REQ-04 and INV-3
 - requirements — `docs/REQUIREMENTS.md`, FR-05, FR-07, FR-14
 - architecture — `docs/ARCHITECTURE.md`, API and Web UI
-- API contract — `docs/MCP.md`, consumption reports and read-only constraints
-- UI — `web/src/App.tsx`
+- data contract — `docs/DECISIONS.md`, D-014, D-016, D-020–D-026
+- implementation context — `src/api.py`, `src/analysis.py`, `web/src/App.tsx`
 
 ## Notes
 
-- Open question: قالب خروجی وب (برای نمونه PNG با پاسخ مستقیم، یا قالب مناسب دیگر) و نیاز به دانلود/تعامل با نمودار باید با قیود کاربر/محیط نهایی شود.
-- Open question: آیا دامنهٔ الزام Matplotlib فقط نمودارهای گزارش مصارف کارخانه/ناحیه است یا نمودار روند MTTR موجود را نیز شامل می‌شود؟ FR-07 دامنه را کلی نوشته است؛ تایید محصول لازم است.
+- Decision: 2026-12-15 — خروجی PNG مستقیماً در UI نمایش داده می‌شود؛ دانلود جداگانه در دامنه نیست.
+- Decision: 2026-12-15 — همهٔ نمودارهای Web UI شامل روند MTTR و نمودارهای رتبه‌بندی کارخانه/ناحیه هستند.
+- Decision: 2026-12-15 — فایل‌های Excel موجود در `data/` برای smoke acceptance فقط خوانده می‌شوند؛ hash قبل/بعد باید ثابت بماند.
+- Decision: 2026-12-15 — harness مستقل مرورگر اضافه نمی‌شود؛ assertion اتصال تصویر/API و آزمون‌های API/image کافی است.
+- Risk: High — نمودار نادرست می‌تواند شاخص‌های کاربر را گمراه کند؛ آزمون snapshot و پوشش انواع نمودار فراتر از unit tests لازم است.
