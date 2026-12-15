@@ -1,0 +1,41 @@
+[[entry]]
+id = 1
+type = "story"
+title = "تعیین سیاست حواله‌های بدون تطبیق"
+description = "مالک داده سیاست ردیف‌های حوالهٔ بدون WorkOrderID یا قلم برنامهٔ متناظر را تأیید می‌کند و گزارش‌ها آن تصمیم را اعمال می‌کنند."
+verify = "تصمیم مکتوب می‌گوید هر گروه کجا و چگونه گزارش می‌شود؛ fixture دارای موارد متناظر و بدون تطبیق خروجی موردانتظار می‌دهد و با docs هم‌راستاست."
+covers = []
+invariants = ["INV-1", "INV-2"]
+context = ["docs/REQUIREMENTS.md", "docs/DECISIONS.md", "docs/MCP.md", "src/analysis.py"]
+after = []
+hitl = true
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "تأیید واحدها و شناسه‌های مرجع مواد"
+description = "مالک داده معنای واحدها و شناسه‌های بازماندهٔ مواد را با مرجع معتبر مشخص می‌کند یا آن‌ها را از scope گزارش‌ها خارج می‌کند."
+verify = "برای StoreUOMID و شناسه‌های SupplyTypeID، RequirementStatusID، ActivityID و MaterialAssetID تصمیم منبع‌دار ثبت شود؛ کد/UI هیچ معنای تأییدنشده‌ای نمایش ندهد."
+covers = []
+invariants = ["INV-2"]
+context = ["docs/REQUIREMENTS.md", "docs/DECISIONS.md", "docs/PROJECT.md", "src/analysis.py"]
+after = []
+hitl = true
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "تصمیم شناسه پایدار و پیگیری اتصال ناحیه‌ها"
+description = "شناسهٔ ناحیه در قرارداد مصرف و روش پیگیری رفرنس Induration با مالک داده تعیین می‌شوند، بدون انتساب حدسی در دادهٔ فعلی."
+verify = "تصمیم دربارهٔ فیلتر بر اساس location ID و owner/action/date برای اصلاح منبع Induration ثبت شود؛ تست‌های ناحیهٔ هم‌نام و بدون دارایی مطابق تصمیم باشند."
+covers = []
+invariants = ["INV-2"]
+context = ["docs/REQUIREMENTS.md", "docs/ARCHITECTURE.md", "docs/DECISIONS.md", "src/analysis.py", "src/api.py", "web/src/App.tsx"]
+after = [1]
+hitl = true
+risk = "high"
+refine = true

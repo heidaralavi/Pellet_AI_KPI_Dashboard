@@ -1,0 +1,41 @@
+[[entry]]
+id = 1
+type = "story"
+title = "مدیریت خطاهای فایل گمشده و مسیر نامعتبر"
+description = "مصرف‌کنندهٔ API و MCP برای فایل دادهٔ گمشده یا مسیر نامعتبر خطای قابل‌فهم و کنترل‌شده دریافت می‌کند، نه crash یا دادهٔ ناقص."
+verify = "برای مسیر گمشدهٔ هر فایل ضروری، endpoint و ابزار مرتبط پاسخ خطای قراردادی می‌دهند؛ فایل‌های دیگر/منبع تغییر نمی‌کنند؛ آزمون‌های منفی در pytest اجرا می‌شوند."
+covers = []
+invariants = ["INV-2", "INV-4"]
+context = ["src/pelletpulse_excel.py", "src/data_config.py", "src/analysis.py", "src/api.py", "src/server.py", "docs/ARCHITECTURE.md"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "کنترل workbook خراب و ساختار ناسازگار"
+description = "Workbook خراب، شیت یا ستون موردنیاز مفقود و سرستون تکراری/خالی با رفتار صریح مدیریت می‌شود و ورودی دست‌نخورده می‌ماند."
+verify = "fixtureهای workbook خراب/ناقص/تکرار سرستون رفتار مستند دارند؛ هیچ ستون یا فایلی بی‌صدا حذف/بازنویسی نمی‌شود؛ خواندن Excel و مسیرهای مصرف‌کننده آزموده می‌شوند."
+covers = []
+invariants = ["INV-2", "INV-4"]
+context = ["src/pelletpulse_excel.py", "tests/test_pelletpulse_excel.py", "docs/REQUIREMENTS.md", "docs/ARCHITECTURE.md"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "آزمون رفرنس‌های نامعتبر و ورودی‌های مرزی گزارش‌ها"
+description = "ورودی‌های مرزی تاریخ، شناسه و نگاشت‌های داده در گزارش‌های کلیدی خطا یا وضعیت نامنطبق را به‌شکل قراردادی نشان می‌دهند."
+verify = "تاریخ خارج از تقویم، شناسهٔ ناشناخته/مبهم و رفرنس جزء/قطعهٔ نامنطبق پوشش آزمون منفی و مرزی دارند؛ null و صفر واقعی از هم متمایزند."
+covers = []
+invariants = ["INV-1", "INV-2", "INV-4"]
+context = ["src/analysis.py", "src/api.py", "src/server.py", "docs/DECISIONS.md", "docs/MCP.md"]
+after = [2]
+hitl = false
+risk = "medium"
+refine = true

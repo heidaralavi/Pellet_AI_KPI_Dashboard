@@ -1,0 +1,41 @@
+[[entry]]
+id = 1
+type = "story"
+title = "گردآوری تعریف رسمی KPIهای درخواستی"
+description = "مالک کسب‌وکار برای KPIهای درخواستی فرمول، دامنه، فیلترها، منبع داده و معیار پذیرش را تأیید می‌کند."
+verify = "هر KPI پیشنهادی دارای فرمول قابل‌محاسبه، فیلد/فایل منبع، دامنهٔ زمانی/وضعیتی، مثال موردانتظار و تأیید مالک باشد یا صریحاً خارج از scope ثبت شود."
+covers = []
+invariants = ["INV-2"]
+context = ["docs/REQUIREMENTS.md", "docs/PROJECT.md", "docs/DECISIONS.md", "tasks/TASKS.md"]
+after = []
+hitl = true
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "ارزیابی منبع و پوشش تاریخچهٔ نت"
+description = "منابع تاریخچهٔ نت و پوشش زمانی/کیفی آن برای KPIهای مصوب ارزیابی و محدودیت‌های داده مستند می‌شوند."
+verify = "فایل یا منبع تاریخچه، محدودهٔ تاریخ، نرخ/نمونهٔ فقدان داده و شناسه‌های لازم برای محاسبه مستند و بازتولیدپذیر باشند؛ شکاف‌ها به owner/action ارجاع شوند."
+covers = []
+invariants = ["INV-2"]
+context = ["docs/REQUIREMENTS.md", "docs/PROJECT.md", "docs/DECISIONS.md", "data/AI_08_WorkOrders.xlsx"]
+after = [1]
+hitl = true
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "انتخاب KPI بعدی و قرارداد پذیرش آن"
+description = "پس از تأیید تعریف و داده، یک KPI با اولویت روشن و قرارداد قابل‌آزمون برای توسعهٔ بعدی انتخاب می‌شود."
+verify = "KPI منتخب دارای requirement ID، فرمول تأییدشده، مثال محاسبه، acceptance criteria و تصمیم دربارهٔ UI/API/MCP scope باشد؛ بدون تأیید، پیاده‌سازی آغاز نشود."
+covers = []
+invariants = ["INV-2"]
+context = ["docs/REQUIREMENTS.md", "docs/DECISIONS.md", "docs/ARCHITECTURE.md"]
+after = [1, 2]
+hitl = true
+risk = "medium"
+refine = true
