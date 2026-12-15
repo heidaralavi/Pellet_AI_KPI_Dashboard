@@ -9,7 +9,7 @@ okrs: []
 invariants: ["INV-1", "INV-2", "INV-4"]
 context: ["README.md", "docs/REQUIREMENTS.md", "docs/ARCHITECTURE.md", "web/src/App.tsx", "src/api.py", "src/analysis.py"]
 after: []
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
@@ -18,45 +18,42 @@ risk: high
 
 ## Description
 
-کاربر جریان‌های اصلی نمای کلی و مصارف را با fixture تکرارپذیر و snapshot واقعی تا نمایش نتیجه در مرورگر انجام می‌دهد؛ آزمون پذیرش خطاهای مسیر و نمودارهای Matplotlib را می‌سنجد.
+جریان نمای کلی و چهار سطح مصارف از رابط کاربری تا دادهٔ دامنه پذیرفته می‌شود و نتایج fixture تکرارپذیر و snapshot واقعی از هم تفکیک‌پذیر هستند.
 
 ## Requirements
 
-- **E01-REQ-01 — نمای کلی و مصارف:** WHEN کاربر فیلترهای مستند را اعمال می‌کند, THEN Web UI shall خلاصه و گزارش همان بازه و سطح را نمایش دهد.
-- **E01-REQ-02 — خطای قابل‌فهم:** IF درخواست شکست بخورد یا دادهٔ آن خالی باشد, THEN Web UI shall وضعیت خطا یا خالی را آشکار کند.
-- **E01-REQ-03 — پذیرش تکرارپذیر و واقعی:** WHEN مسیر پذیرش اجرا می‌شود, THEN تیم shall fixture ثابت و snapshot واقعی را جداگانه ارزیابی کند.
-- **E01-REQ-04 — Matplotlib در وب:** WHEN Web UI نمودار نشان می‌دهد, THEN API shall نمودارهای ارائه‌شده را با Matplotlib تولید کند.
-- **E01-REQ-06 — فقط‌خواندنی:** WHEN API یا MCP گزارش می‌دهد, THEN سرویس shall فایل‌های Excel منبع را بدون تغییر نگه دارد.
+- **E01-REQ-01 — نمای کلی:** WHEN کاربر بازهٔ شمسی و فیلترهای معتبر را اعمال می‌کند, THEN Web UI shall خلاصهٔ نمای کلی همان بازه را نمایش دهد.
+- **E01-REQ-01 — چهار سطح مصارف:** WHEN کاربر هر یک از چهار سطح مصارف را انتخاب می‌کند, THEN Web UI shall نتیجهٔ متناظر با همان سطح و فیلتر را نمایش دهد.
+- **E01-REQ-02 — حالت خالی:** IF درخواست معتبر داده‌ای برنمی‌گرداند, THEN Web UI shall وضعیت خالی را بدون نمایش نتیجهٔ قبلی اعلام کند.
+- **E01-REQ-02 — خطای درخواست:** IF API درخواست را رد می‌کند یا شکست می‌خورد, THEN Web UI shall پیام خطا بدهد و دادهٔ قبلی را نتیجهٔ جدید جا نزند.
+- **E01-REQ-03 — fixture:** WHEN آزمون پذیرش اجرا می‌شود, THEN آزمون shall نتیجهٔ ثابت و تکرارپذیر fixture را بررسی کند.
+- **E01-REQ-03 — snapshot واقعی:** WHEN smoke test واقعی اجرا می‌شود, THEN آزمون shall snapshot را جدا از fixture بخواند و نتیجه را گزارش کند.
+- **E01-REQ-06 — ورودی فقط‌خواندنی:** WHEN API و MCP آزموده می‌شوند, THEN آزمون shall hash فایل‌های Excel پیش و پس از اجرا را یکسان بیابد.
 
 ## Invariants & Boundaries
 
-- Binding invariants: `INV-1` (معنای تحویل), `INV-2` (عدم حدس مرجع), `INV-3` (نمودار Matplotlib), `INV-4` (منبع فقط‌خواندنی)
-- Must not change: معنای `IssuedQty`، قرارداد تاریخ شمسی، فرمول‌های مصوب موجود و فایل‌های دادهٔ منبع.
-- Must not change: خروجی‌های API/MCP فعلی جز تغییراتی که برای نمودار Matplotlib پذیرفته‌شده لازم‌اند.
+- Binding invariants: `INV-1` معنای تحویل حواله‌ای، `INV-2` عدم انتساب حدسی، `INV-4` ورودی فقط‌خواندنی.
+- Must not change: قرارداد تاریخ شمسی، معنای `IssuedQty`، فرمول‌های موجود و فایل‌های ورودی.
 
 ## Verification
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| E01-REQ-01 | اجرای API/UI طبق README با fixture و فیلتر معتبر | نمای کلی و گزارش سطح انتخابی در مرورگر با دادهٔ همان فیلتر دیده شود | آزمون مرورگری تکرارپذیر با بررسی درخواست/پاسخ |
-| E01-REQ-01 | انتخاب بازهٔ شمسی معتبر و هر چهار سطح مصارف | نمودار کارخانه/ناحیه یا جدول تجهیز/دستورکار با خروجی متناظر دیده شود | تست مرورگر و assertion برای هر سطح |
-| E01-REQ-02 | پاسخ خالی و پاسخ خطای کنترل‌شده | رابط پیام خالی/خطا نشان دهد و دادهٔ قبلی را نتیجهٔ جدید معرفی نکند | تست حالت خالی و مسیر منفی |
-| E01-REQ-03 | fixture ثابت و snapshot واقعی مجزا | هر دو آزمون اجرا و نتیجهٔ هرکدام قابل‌ردیابی باشد | اجرای test suite و smoke test مستقل |
-| E01-REQ-04 | نمودار روند MTTR و نمودارهای مصارف | نمودارهای آزموده‌شده از Matplotlib آمده و در UI قابل مشاهده باشند | بررسی پاسخ API، نوع محتوا، منبع تولید و assertion مرورگر |
-| E01-REQ-06 | اجرای API/MCP روی ورودی‌ها | فایل‌های Excel منبع بدون تغییر باشند | hash قبل/بعد |
-| INV-1, INV-2 | دادهٔ نامنطبق در گزارش مواد/مکان | معنای تحویل حفظ و انتساب حدسی رخ ندهد | آزمون قرارداد و fixture نامنطبق |
+| E01-REQ-01 | fixture با بازهٔ معتبر | نمای کلی و هر چهار سطح نتیجهٔ منطبق با فیلتر را نشان می‌دهند | آزمون end-to-end مرورگر |
+| E01-REQ-02 | پاسخ API خالی یا خطای کنترل‌شده | وضعیت خالی/خطا آشکار است و نتیجهٔ قبلی باقی نمی‌ماند | آزمون مسیرهای منفی مرورگر |
+| E01-REQ-03 | fixture ثابت و snapshot واقعی در اجرای مستقل | هر دو مسیر نتیجهٔ قابل‌ردیابی می‌دهند | اجرای suite و smoke test مجزا |
+| E01-REQ-06 | اجرای آزمون روی فایل‌های Excel | hash منابع تغییر نمی‌کند | محاسبهٔ hash قبل/بعد |
+| INV-1, INV-2 | دادهٔ دارای مورد نامنطبق/مبهم | نام‌گذاری و انتساب دامنه‌ای مطابق قرارداد است | آزمون قرارداد با fixture |
 
-Verify: از checkout تمیز فرمان‌های README اجرا شوند؛ آزمون fixture و smoke test جداگانهٔ snapshot واقعی نمای کلی و هر چهار سطح مصارف را در مرورگر بررسی کنند و منشأ Matplotlib نمودارهای مصرف و روند MTTR را اثبات کنند.
+Verify: از checkout پروژه فرمان‌های README اجرا شوند؛ آزمون مرورگر fixture و smoke test snapshot واقعی جداگانه نتیجهٔ نمای کلی و چهار سطح مصارف را بررسی کنند.
 
 ## References
 
 - parent — `_bmad-output/initiative-stabilize-and-accept/tickets/epic-integrate-and-accept/epic-integrate-and-accept.md`, Requirements and Invariants
-- requirements — `docs/REQUIREMENTS.md`, FR-05, FR-07, FR-14 and verification criteria
+- requirements — `docs/REQUIREMENTS.md`, FR-05, FR-07, FR-14
 - architecture — `docs/ARCHITECTURE.md`, API and Web UI
 - run instructions — `README.md`, Web UI/API
 
 ## Notes
 
-- Decision: 2026-12-15 — پذیرش از fixture تکرارپذیر به‌علاوهٔ smoke test مجزا بر snapshot واقعی استفاده می‌کند.
-- Decision: 2026-12-15 — Matplotlib برای همهٔ نمودارهای Web UI از جمله روند MTTR الزامی است.
-- Decision: 2026-12-15 — پذیرش MCP هر دو transport مستندشدهٔ stdio و HTTP محلی را پوشش می‌دهد.
+- Decision: 2026-12-15 — fixture تکرارپذیر و smoke test snapshot واقعی دو مسیر مجزا هستند.

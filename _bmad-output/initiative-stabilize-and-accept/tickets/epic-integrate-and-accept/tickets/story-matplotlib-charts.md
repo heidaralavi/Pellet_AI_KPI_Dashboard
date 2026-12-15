@@ -4,7 +4,7 @@ id: 2
 type: story
 title: "تولید و نمایش نمودارهای مصارف با Matplotlib"
 parent: "epic-integrate-and-accept"
-covers: []
+covers: ["E01-REQ-04"]
 okrs: []
 invariants: ["INV-1", "INV-2", "INV-3", "INV-4"]
 context: ["docs/REQUIREMENTS.md", "docs/ARCHITECTURE.md", "docs/MCP.md", "src/api.py", "src/analysis.py", "web/src/App.tsx"]

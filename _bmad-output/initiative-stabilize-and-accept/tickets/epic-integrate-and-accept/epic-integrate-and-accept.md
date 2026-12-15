@@ -36,11 +36,9 @@ risk: high
 - **E01-REQ-01 — نمای کلی و مصارف:** WHEN کاربر فیلترهای مستند را اعمال می‌کند, THEN Web UI shall خلاصه و گزارش همان بازه و سطح را نمایش دهد.
 - **E01-REQ-02 — حالت ناموفق:** IF درخواست شکست بخورد یا دادهٔ آن خالی باشد, THEN UI shall وضعیت خطا یا خالی را آشکار کند.
 - **E01-REQ-03 — پذیرش دوگانه:** WHEN جریان اصلی بررسی می‌شود, THEN تیم shall fixture تکرارپذیر و snapshot واقعی را جداگانه بیازماید.
-- **E01-REQ-04 — نمودارهای وب:** WHEN UI نمودار نشان می‌دهد, THEN API shall نمودار را با Matplotlib تولید و برای مرورگر ارائه کند.
+- **E01-REQ-04 — نمودار Matplotlib:** WHEN Web UI نمودار ارائه می‌دهد, THEN API shall نمودار را با Matplotlib تولید و برای مرورگر ارائه کند.
 - **E01-REQ-05 — MCP:** WHEN کلاینت در stdio یا HTTP محلی وصل می‌شود, THEN MCP server shall handshake کرده و ابزار منتخب را اجرا کند.
 - **E01-REQ-06 — فقط‌خواندنی:** WHEN API یا MCP گزارش تولید می‌کند, THEN سرویس shall فایل‌های Excel منبع را تغییر ندهد.
-
-## Invariants
 
 ## Story Coverage Matrix
 

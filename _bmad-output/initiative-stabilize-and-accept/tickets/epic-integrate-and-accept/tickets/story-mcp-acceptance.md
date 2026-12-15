@@ -4,7 +4,7 @@ id: 3
 type: story
 title: "اعتبارسنجی اجرای MCP و transportهای مستندشده"
 parent: "epic-integrate-and-accept"
-covers: []
+covers: ["E01-REQ-05"]
 okrs: []
 invariants: ["INV-1", "INV-2", "INV-4"]
 context: ["README.md", "docs/MCP.md", "docs/ARCHITECTURE.md", "src/server.py", "src/data_config.py"]
