@@ -4,9 +4,9 @@ id: 1
 type: story
 title: "پذیرش جریان نمای کلی و مصارف در مرورگر"
 parent: "epic-integrate-and-accept"
-covers: ["E01-REQ-01", "E01-REQ-02", "E01-REQ-03", "E01-REQ-04", "E01-REQ-06"]
+covers: ["E01-REQ-01", "E01-REQ-02", "E01-REQ-03", "E01-REQ-06"]
 okrs: []
-invariants: ["INV-1", "INV-2", "INV-3", "INV-4"]
+invariants: ["INV-1", "INV-2", "INV-4"]
 context: ["README.md", "docs/REQUIREMENTS.md", "docs/ARCHITECTURE.md", "web/src/App.tsx", "src/api.py", "src/analysis.py"]
 after: []
 refined: false
