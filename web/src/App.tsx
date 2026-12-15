@@ -49,14 +49,10 @@ function App() {
   const [consumptionWorkOrder, setConsumptionWorkOrder] = useState('')
   const [consumptionWorkOrderEquipment, setConsumptionWorkOrderEquipment] = useState('')
   const [workOrders, setWorkOrders] = useState<{ work_order_id: string; work_order_number: string }[]>([])
-  const [consumption, setConsumption] = useState<ConsumptionResult | null>(null)
-  const [consumptionError, setConsumptionError] = useState('')
-  const [consumptionLoading, setConsumptionLoading] = useState(false)
+  const [consumptionQuery, setConsumptionQuery] = useState<{ key: string; result: ConsumptionResult | null; error: string; loading: boolean } | null>(null)
 
-  const validConsumptionRange = useMemo(
-    () => /^\d{4}\/\d{2}\/\d{2}$/.test(asciiDigits(consumptionStart)) && /^\d{4}\/\d{2}\/\d{2}$/.test(asciiDigits(consumptionEnd)) && asciiDigits(consumptionStart) <= asciiDigits(consumptionEnd),
-    [consumptionStart, consumptionEnd],
-  )
+  const consumptionQueryKey = JSON.stringify([tab, consumptionLevel, asciiDigits(consumptionStart), asciiDigits(consumptionEnd), consumptionArea, consumptionEquipment, consumptionWorkOrder, consumptionWorkOrderEquipment])
+  const validConsumptionRange = /^\d{4}\/\d{2}\/\d{2}$/.test(asciiDigits(consumptionStart)) && /^\d{4}\/\d{2}\/\d{2}$/.test(asciiDigits(consumptionEnd)) && asciiDigits(consumptionStart) <= asciiDigits(consumptionEnd)
 
   useEffect(() => {
     Promise.all([
@@ -143,21 +139,28 @@ function App() {
   }, [consumptionStart, consumptionEnd, consumptionLevel, consumptionWorkOrderEquipment])
 
   useEffect(() => {
-    if (!filtersLoaded || tab !== 'consumption' || !validConsumptionRange) return
-    if ((consumptionLevel === 'area' && !consumptionArea) || (consumptionLevel === 'equipment' && !consumptionEquipment) || (consumptionLevel === 'work_order' && (!consumptionWorkOrder || !consumptionWorkOrderEquipment))) return
+    if (!filtersLoaded || tab !== 'consumption') return
+    let cancelled = false
+    if (!validConsumptionRange) {
+      window.setTimeout(() => { if (!cancelled) setConsumptionQuery({ key: consumptionQueryKey, result: null, error: 'قالب تاریخ باید YYYY/MM/DD باشد و تاریخ شروع از پایان بزرگ‌تر نباشد', loading: false }) }, 0)
+      return () => { cancelled = true }
+    }
+    if ((consumptionLevel === 'area' && !consumptionArea) || (consumptionLevel === 'equipment' && !consumptionEquipment) || (consumptionLevel === 'work_order' && (!consumptionWorkOrder || !consumptionWorkOrderEquipment))) {
+      window.setTimeout(() => { if (!cancelled) setConsumptionQuery({ key: consumptionQueryKey, result: null, error: '', loading: false }) }, 0)
+      return () => { cancelled = true }
+    }
     const params = new URLSearchParams({ scope: consumptionLevel, start_date: asciiDigits(consumptionStart), end_date: asciiDigits(consumptionEnd), limit: '10' })
     if (consumptionLevel === 'area') params.set('area_name', consumptionArea)
     if (consumptionLevel === 'equipment') params.set('equipment', consumptionEquipment)
     if (consumptionLevel === 'work_order') params.set('work_order', consumptionWorkOrder)
     if (consumptionLevel === 'work_order') params.set('equipment', consumptionWorkOrderEquipment)
-    let cancelled = false
-    const timer = window.setTimeout(() => { if (!cancelled) setConsumptionLoading(true) }, 0)
+    const timer = window.setTimeout(() => { if (!cancelled) setConsumptionQuery({ key: consumptionQueryKey, result: null, error: '', loading: true }) }, 0)
     api<ConsumptionResult>(`/api/consumption?${params}`)
-      .then((result) => { if (!cancelled) { setConsumption(result); setConsumptionError('') } })
-      .catch((reason: Error) => { if (!cancelled) { setConsumption(null); setConsumptionError(reason.message) } })
-      .finally(() => { if (!cancelled) setConsumptionLoading(false) })
+      .then((result) => { if (!cancelled) setConsumptionQuery({ key: consumptionQueryKey, result, error: '', loading: false }) })
+      .catch((reason: Error) => { if (!cancelled) setConsumptionQuery({ key: consumptionQueryKey, result: null, error: reason.message, loading: false }) })
+      .finally(() => { if (!cancelled) window.clearTimeout(timer) })
     return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [filtersLoaded, tab, consumptionLevel, consumptionStart, consumptionEnd, consumptionArea, consumptionEquipment, consumptionWorkOrder, consumptionWorkOrderEquipment, validConsumptionRange])
+  }, [filtersLoaded, tab, consumptionLevel, consumptionStart, consumptionEnd, consumptionArea, consumptionEquipment, consumptionWorkOrder, consumptionWorkOrderEquipment, validConsumptionRange, consumptionQueryKey])
 
   const maxMonthly = useMemo(() => Math.max(1, ...(analysis?.mttr.monthly_trend.map((item) => item.mttr_hours ?? 0) ?? [])), [analysis])
   const selectedAsset = equipment.find((item) => item.serial_number === selectedEquipment)
@@ -217,9 +220,9 @@ function App() {
           startDate={consumptionStart} endDate={consumptionEnd} level={consumptionLevel}
           area={consumptionArea} equipmentCode={consumptionEquipment} workOrder={consumptionWorkOrder}
           workOrderEquipment={consumptionWorkOrderEquipment}
-          result={validConsumptionRange ? consumption : null} error={validConsumptionRange ? consumptionError : 'قالب تاریخ باید YYYY/MM/DD باشد و تاریخ شروع از پایان بزرگ‌تر نباشد'} loading={validConsumptionRange && consumptionLoading}
+          result={consumptionQuery?.key === consumptionQueryKey ? consumptionQuery.result : null} error={consumptionQuery?.key === consumptionQueryKey ? consumptionQuery.error : ''} loading={consumptionQuery?.key === consumptionQueryKey && consumptionQuery.loading}
           onStartDate={setConsumptionStart} onEndDate={setConsumptionEnd}
-          onLevel={(value) => { setConsumptionLevel(value); setConsumption(null); if (value === 'equipment') { setConsumptionEquipment(''); setConsumptionEquipmentInput('') } }}
+          onLevel={(value) => { setConsumptionLevel(value); if (value === 'equipment') { setConsumptionEquipment(''); setConsumptionEquipmentInput('') } }}
           onArea={setConsumptionArea} onEquipment={setConsumptionEquipment} onWorkOrder={setConsumptionWorkOrder}
           equipmentInput={consumptionEquipmentInput} onEquipmentInput={(value) => { setConsumptionEquipmentInput(value); setConsumptionEquipment('') }}
           onWorkOrderEquipment={(value) => { setConsumptionWorkOrderEquipment(value); setConsumptionWorkOrder('') }}

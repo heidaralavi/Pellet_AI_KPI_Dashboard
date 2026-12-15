@@ -19,3 +19,4 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = ["real_snapshot: acceptance smoke test against configured real Excel snapshot"]

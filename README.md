@@ -17,7 +17,16 @@ uv run pytest -q
 cd web && npm ci && npm run build && npm run lint
 ```
 
-## اجرای Web UI و API
+```bash
+# Deterministic fixture/API acceptance (does not require production workbooks)
+uv run pytest -q tests/test_api.py tests/test_consumption_ui_api.py -m 'not real_snapshot'
+
+# Optional real-workbook smoke acceptance; absent configured workbooks are reported as a skip
+uv run pytest -q -m real_snapshot tests
+```
+
+For the real-snapshot smoke, configure source paths with the `PELLETPULSE_*_FILE` variables documented in `src/data_config.py`; optionally set `PELLETPULSE_SMOKE_START_DATE` and `PELLETPULSE_SMOKE_END_DATE` (Jalali, inclusive). Missing files or scope identifiers are explicit pytest skips, not fixture successes.
+
 
 در دو ترمینال محلی اجرا کنید:
 

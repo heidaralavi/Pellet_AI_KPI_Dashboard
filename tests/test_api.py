@@ -13,6 +13,32 @@ def test_health_check() -> None:
     assert client.get("/api/health").json() == {"status": "ok"}
 
 
+def test_overview_api_returns_summary_mttr_and_empty_scope(monkeypatch) -> None:
+    monkeypatch.setattr(analysis, "summarize_area_work_orders", lambda area, *args, **kwargs: {"area": area, "work_order_count": 0})
+    monkeypatch.setattr(analysis, "calculate_mttr", lambda *args, **kwargs: {"mttr_hours": None, "work_order_count": 0})
+    response = client.get("/api/overview", params={"jalali_year": 1405, "start_month": "01", "end_month": "02", "area_name": "Empty Area"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "area_summary": {"area": "Empty Area", "work_order_count": 0},
+        "mttr": {"mttr_hours": None, "work_order_count": 0},
+        "requires_area": False,
+    }
+
+
+def test_overview_api_translates_service_failure(monkeypatch) -> None:
+    def fail(*args, **kwargs):
+        raise ValueError("Area reference is ambiguous")
+
+    monkeypatch.setattr(analysis, "summarize_area_work_orders", fail)
+    response = client.get("/api/overview", params={"jalali_year": 1405, "start_month": "01", "end_month": "02", "area_name": "Ambiguous"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Area reference is ambiguous"
+
+
+def test_health_check() -> None:
+    assert client.get("/api/health").json() == {"status": "ok"}
+
+
 def test_areas_returns_read_only_area_list(monkeypatch) -> None:
     monkeypatch.setattr(analysis, "list_factory_areas", lambda _config=None: ["Balling", "Balling"])
 
